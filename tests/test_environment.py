@@ -33,5 +33,12 @@ def test_lock_pins_the_declared_triton_windows():
     assert locked()["triton-windows"] == declared(triton)
 
 
+def test_lock_pins_the_declared_cuda_compiler():
+    compiler = dict(r.split("==") for r in project()["optional-dependencies"]["cuda"])
+    assert compiler.items() <= locked().items()
+    torch_build = locked()["torch"].split("+cu")[1]
+    assert compiler["nvidia-cuda-nvcc"].replace(".", "").startswith(torch_build)
+
+
 def test_installed_torch_is_the_declared_version():
     assert torch.__version__.split("+")[0] == declared(project()["dependencies"][0])
