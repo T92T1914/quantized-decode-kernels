@@ -18,7 +18,7 @@ The kernels replace these seven layers in all 24 decoder layers, 1,610,612,736 w
 
 ## Evaluation text
 
-The test split of `wikitext-2-raw-v1` from [WikiText](https://huggingface.co/datasets/Salesforce/wikitext), at revision `b08601e04326c79dfdd32d625aee71d232d685c3`. License: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) and GFDL. The download needs no sign in. The repository does not copy the text.
+The test split of `wikitext-2-raw-v1` from [WikiText](https://huggingface.co/datasets/Salesforce/wikitext), at revision `b08601e04326c79dfdd32d625aee71d232d685c3`. License: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) and [GFDL](https://www.gnu.org/licenses/fdl.html). The download needs no sign in. The repository does not copy the text.
 
 The model is likely to have seen Wikipedia text in training. The perplexity on this split therefore compares precisions on the same text and is not a measure of performance on unseen text.
 
@@ -36,9 +36,9 @@ u = round((w - b) / s)        u in 0 .. 15
 w_hat = s * u + b
 ```
 
-A group whose weights are all equal takes `s = 0` and `u = 0`. Two weights share each byte, and each group stores `s` and `b` as 16 bit floats. This is 0.53125 bytes per weight, against 2 for the baseline.
+A group whose weights are all equal takes `s = 0` and `u = 0`. Two weights share each byte, and each group stores `s` and `b` as `bfloat16`. This is 0.53125 bytes per weight, against 2 for the baseline.
 
-This is rounding to nearest with a scale and offset for each group, a known format and not a new method. GPTQ ([Frantar et al.](https://doi.org/10.48550/arxiv.2210.17323)) also quantizes 4 bit weights of language models, and chooses the integers with second order information. That step is not used here, so the quality measured in this project says nothing about GPTQ.
+This is a known format, rounding to nearest with a scale and offset for each group. GPTQ ([Frantar et al.](https://doi.org/10.48550/arxiv.2210.17323)) also quantizes 4 bit weights of language models, and chooses the integers with second order information. That step is not used here, so the quality measured in this project says nothing about GPTQ.
 
 ## 8 bit weights: symmetric, one scale per output row
 
@@ -50,4 +50,4 @@ q_ij = round(w_ij / s_i)      q in -127 .. 127
 w_hat_ij = s_i * q_ij
 ```
 
-A row of zeros takes `s_i = 0` and `q = 0`. Each weight takes one byte, and each row stores one 16 bit scale. Symmetric weight scales per channel are the scheme described by [Krishnamoorthi](https://doi.org/10.48550/arxiv.1806.08342) and by [Nagel et al.](https://doi.org/10.48550/arxiv.2106.08295).
+A row of zeros takes `s_i = 0` and `q = 0`. Each weight takes one byte, and each row stores one `bfloat16` scale. Symmetric weight scales per channel are the scheme described by [Krishnamoorthi](https://doi.org/10.48550/arxiv.1806.08342) and by [Nagel et al.](https://doi.org/10.48550/arxiv.2106.08295).
