@@ -1,0 +1,53 @@
+# Model, evaluation text and quantization formats
+
+This page fixes the model, the text and the two weight formats of the project. The choices date from December 23, 2026. Sizes and licenses were read from the Hugging Face pages linked below on that date.
+
+## Model
+
+[SmolLM2 1.7B](https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B), the base model, at revision `effd688a12921b4cc83e3312b6feb579f70f9c71`. License: [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). The download needs no sign in, and the license places no condition on publishing measurements.
+
+The checkpoint holds 1,711,376,384 parameters in `bfloat16`, about 3.4 GB, which fits on a 24 GB RTX 4090 without quantization. It has the Llama architecture with 24 decoder layers, hidden size 2048, intermediate size 8192, 32 attention heads and a vocabulary of 49,152 tokens. The linear layers have no bias.
+
+| Linear layer in each decoder layer | Output by input size |
+|---|---|
+| `q_proj`, `k_proj`, `v_proj`, `o_proj` | 2048 by 2048 |
+| `gate_proj`, `up_proj` | 8192 by 2048 |
+| `down_proj` | 2048 by 8192 |
+
+The kernels replace these seven layers in all 24 decoder layers, 1,610,612,736 weights in total. The output layer shares its weights with the token embedding and stays in 16 bits.
+
+## Evaluation text
+
+The test split of `wikitext-2-raw-v1` from [WikiText](https://huggingface.co/datasets/Salesforce/wikitext), at revision `b08601e04326c79dfdd32d625aee71d232d685c3`. License: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) and [GFDL](https://www.gnu.org/licenses/fdl.html). The download needs no sign in. The repository does not copy the text.
+
+The model is likely to have seen Wikipedia text in training. The perplexity on this split therefore compares precisions on the same text and is not a measure of performance on unseen text.
+
+## Activations
+
+Activations are `bfloat16`, the type the checkpoint stores. The 16 bit baseline is `torch.matmul` on the same type.
+
+## 4 bit weights: group wise asymmetric affine
+
+Each row of a weight matrix is cut along the input dimension into groups of 128 weights. Every input size above is a multiple of 128. For a group with minimum `b` and maximum `t`:
+
+```
+s = (t - b) / 15
+u = round((w - b) / s)        u in 0 .. 15
+w_hat = s * u + b
+```
+
+A group whose weights are all equal takes `s = 0` and `u = 0`. Two weights share each byte, and each group stores `s` and `b` as `bfloat16`. This is 0.53125 bytes per weight, against 2 for the baseline.
+
+This is a known format, rounding to nearest with a scale and offset for each group. GPTQ ([Frantar et al.](https://doi.org/10.48550/arxiv.2210.17323)) also quantizes 4 bit weights of language models, and chooses the integers with second order information. That step is not used here, so the quality measured in this project says nothing about GPTQ.
+
+## 8 bit weights: symmetric, one scale per output row
+
+For row `i` of a weight matrix:
+
+```
+s_i = max_j |w_ij| / 127
+q_ij = round(w_ij / s_i)      q in -127 .. 127
+w_hat_ij = s_i * q_ij
+```
+
+A row of zeros takes `s_i = 0` and `q = 0`. Each weight takes one byte, and each row stores one `bfloat16` scale. Symmetric weight scales per channel are the scheme described by [Krishnamoorthi](https://doi.org/10.48550/arxiv.1806.08342) and by [Nagel et al.](https://doi.org/10.48550/arxiv.2106.08295).
