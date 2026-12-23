@@ -33,4 +33,4 @@ One NVIDIA RTX 4090 under Windows. Results from this card do not establish perfo
 
 ## License
 
-No license has been chosen yet.
+The code is under the [MIT License](LICENSE).
