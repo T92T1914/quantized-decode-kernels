@@ -44,9 +44,9 @@ One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of
 
 `scripts/measure_bandwidth.py` is the protocol. It runs with the machine's lock held, on a clean tree, and writes a new results file that names the commit it ran from.
 
-1. Bandwidth: copy 1 GiB of `bfloat16` from one device tensor to another, then wait for the card. After 10 warmup copies, take 50 samples. `B` is 2 GiB, the bytes read and written, divided by the median.
+1. Bandwidth: copy 1 GiB of `bfloat16` from one device tensor to another, then wait for the card. After 10 warmup copies, take 50 samples. `B` is 2 GiB, the bytes read and written, divided by the median less `F`, so that the launch is not counted twice.
 2. Launch floor: add 1 to a tensor of one element, then wait for the card, with the same warmup and sample counts. `F` is the median.
-3. Record every sample, the driver, CUDA, torch and `triton-windows` versions, the Windows version and the card's load before and after.
+3. Record every sample, the driver, CUDA, torch and `triton-windows` versions, the Windows version and the card's load before the run and after the script has freed its buffers. The script does not refuse a busy card, so the load is part of the record.
 
 A kernel is later timed the same way, one call followed by a wait for the card, so that `F` covers the same overhead in both.
 

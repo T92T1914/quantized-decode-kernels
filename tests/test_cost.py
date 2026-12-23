@@ -1,10 +1,12 @@
 import importlib.util
+import itertools
 from pathlib import Path
 
 import pytest
 import torch
 
 from quantized_decode_kernels.cost import (
+    BATCHES,
     FORMATS,
     bytes_moved,
     decode_step_bytes,
@@ -52,7 +54,15 @@ def test_the_protocol_predicts_every_case():
     protocol = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(protocol)
     rows = protocol.predictions(1e9, 1e-5)
-    assert len(rows) == 45
-    first = rows[0]
-    moved = bytes_moved(first["format"], first["rows"], first["cols"], first["batch"])
-    assert first["seconds"] == pytest.approx(1e-5 + moved / 1e9)
+    keys = {(r["format"], r["rows"], r["cols"], r["batch"]) for r in rows}
+    assert len(rows) == len(keys) == 45
+    assert keys == set(itertools.product(FORMATS, [2048, 8192], [2048, 8192], BATCHES)) - {
+        (f, 8192, 8192, b) for f in FORMATS for b in BATCHES
+    }
+    for row in rows:
+        moved = bytes_moved(row["format"], row["rows"], row["cols"], row["batch"])
+        assert row["seconds"] == pytest.approx(1e-5 + moved / 1e9)
+    copy = 2 * protocol.COPY_BYTES / 1e9 + 1e-5
+    assert protocol.bandwidth_from(copy, 1e-5) == pytest.approx(1e9)
+    with pytest.raises(ValueError):
+        protocol.bandwidth_from(1e-5, 1e-5)

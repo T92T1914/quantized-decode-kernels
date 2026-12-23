@@ -12,7 +12,8 @@ from pathlib import Path
 
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
 from quantized_decode_kernels import cost  # noqa: E402
 
 COPY_BYTES = 2**30
@@ -31,6 +32,13 @@ def timed(operation):
         torch.cuda.synchronize()
         samples.append(time.perf_counter() - start)
     return samples
+
+
+def bandwidth_from(copy_seconds, floor):
+    """The copy median holds one launch floor, which the model adds back on its own."""
+    if copy_seconds <= floor:
+        raise ValueError("the copy did not take longer than the launch floor")
+    return 2 * COPY_BYTES / (copy_seconds - floor)
 
 
 def predictions(bandwidth, floor):
@@ -52,13 +60,14 @@ def predictions(bandwidth, floor):
 
 
 def command(*args):
-    return subprocess.run(args, capture_output=True, text=True, check=True).stdout.strip()
+    done = subprocess.run(args, capture_output=True, text=True, check=True, cwd=ROOT)
+    return done.stdout.strip()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", help="results file to create, which must not exist")
-    out = parser.parse_args().out
+    out = Path(parser.parse_args().out).resolve()
     if command("git", "status", "--porcelain"):
         raise SystemExit("the tree must be clean so the results can name the protocol commit")
     query = "driver_version,name,utilization.gpu,memory.used,clocks.sm,power.draw"
@@ -69,8 +78,10 @@ def main():
         copy = timed(lambda: target.copy_(source))
         one = torch.zeros(1, device="cuda")
         floor = timed(lambda: one.add_(1))
-        bandwidth = 2 * COPY_BYTES / statistics.median(copy)
+        del source, target, one
+        torch.cuda.empty_cache()
         launch = statistics.median(floor)
+        bandwidth = bandwidth_from(statistics.median(copy), launch)
         record = {
             "protocol_commit": command("git", "rev-parse", "HEAD"),
             "copy_bytes_read_and_written": 2 * COPY_BYTES,
