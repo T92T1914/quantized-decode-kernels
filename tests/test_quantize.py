@@ -29,7 +29,9 @@ def test_int4_round_trip_is_inside_the_derived_bound(name):
     groups = w.reshape(w.shape[0], -1, GROUP).double()
     low, high = groups.amin(-1), groups.amax(-1)
     size = low.abs() + (high - low)
-    bound = torch.maximum(q.scale.double() / 2, BFLOAT16_UNIT * size) + 8 * FLOAT32_UNIT * size
+    # The largest step a correct quantizer can store, from the weights and not from q.
+    half = (high - low) / 15 * (1 + BFLOAT16_UNIT) / 2
+    bound = torch.maximum(half, BFLOAT16_UNIT * size) + 8 * FLOAT32_UNIT * size
     error = (dequantize(q).double().reshape(groups.shape) - groups).abs()
     assert (error <= bound.unsqueeze(-1)).all()
 
@@ -39,7 +41,8 @@ def test_int8_round_trip_is_inside_the_derived_bound(name):
     w = matrices()[name]
     q = quantize_int8(w)
     peak = w.double().abs().amax(-1)
-    bound = torch.maximum(q.scale.double() / 2, BFLOAT16_UNIT * peak) + 8 * FLOAT32_UNIT * peak
+    half = peak / 127 * (1 + BFLOAT16_UNIT) / 2
+    bound = torch.maximum(half, BFLOAT16_UNIT * peak) + 8 * FLOAT32_UNIT * peak
     assert ((dequantize(q).double() - w.double()).abs() <= bound.unsqueeze(-1)).all()
 
 
