@@ -1,0 +1,94 @@
+"""The calibration protocol of docs/model.md. Run it only while holding the machine's lock."""
+
+import argparse
+import json
+import platform
+import statistics
+import subprocess
+import sys
+import time
+from importlib import metadata
+from pathlib import Path
+
+import torch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from quantized_decode_kernels import cost  # noqa: E402
+
+COPY_BYTES = 2**30
+WARMUP = 10
+SAMPLES = 50
+
+
+def timed(operation):
+    for _ in range(WARMUP):
+        operation()
+    torch.cuda.synchronize()
+    samples = []
+    for _ in range(SAMPLES):
+        start = time.perf_counter()
+        operation()
+        torch.cuda.synchronize()
+        samples.append(time.perf_counter() - start)
+    return samples
+
+
+def predictions(bandwidth, floor):
+    """Seconds for every case of docs/model.md, fixed before any kernel is timed."""
+    return [
+        {
+            "format": fmt,
+            "rows": rows,
+            "cols": cols,
+            "batch": batch,
+            "seconds": cost.predict_seconds(
+                cost.bytes_moved(fmt, rows, cols, batch), bandwidth, floor
+            ),
+        }
+        for fmt in cost.FORMATS
+        for rows, cols in cost.SHAPES
+        for batch in cost.BATCHES
+    ]
+
+
+def command(*args):
+    return subprocess.run(args, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", help="results file to create, which must not exist")
+    out = parser.parse_args().out
+    if command("git", "status", "--porcelain"):
+        raise SystemExit("the tree must be clean so the results can name the protocol commit")
+    query = "driver_version,name,utilization.gpu,memory.used,clocks.sm,power.draw"
+    load_before = command("nvidia-smi", f"--query-gpu={query}", "--format=csv")
+    with open(out, "x", encoding="utf-8") as results:
+        source = torch.ones(COPY_BYTES // 2, dtype=torch.bfloat16, device="cuda")
+        target = torch.empty_like(source)
+        copy = timed(lambda: target.copy_(source))
+        one = torch.zeros(1, device="cuda")
+        floor = timed(lambda: one.add_(1))
+        bandwidth = 2 * COPY_BYTES / statistics.median(copy)
+        launch = statistics.median(floor)
+        record = {
+            "protocol_commit": command("git", "rev-parse", "HEAD"),
+            "copy_bytes_read_and_written": 2 * COPY_BYTES,
+            "copy_seconds": copy,
+            "floor_seconds": floor,
+            "bandwidth_bytes_per_second": bandwidth,
+            "launch_floor_seconds": launch,
+            "predicted": predictions(bandwidth, launch),
+            "torch": torch.__version__,
+            "cuda": torch.version.cuda,
+            "triton_windows": metadata.version("triton-windows"),
+            "windows": platform.version(),
+            "gpu_query_before": load_before,
+            "gpu_query_after": command("nvidia-smi", f"--query-gpu={query}", "--format=csv"),
+        }
+        json.dump(record, results, indent=2)
+        results.write("\n")
+
+
+if __name__ == "__main__":
+    main()
