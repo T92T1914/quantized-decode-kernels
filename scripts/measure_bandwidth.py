@@ -72,33 +72,43 @@ def main():
         raise SystemExit("the tree must be clean so the results can name the protocol commit")
     query = "driver_version,name,utilization.gpu,memory.used,clocks.sm,power.draw"
     load_before = command("nvidia-smi", f"--query-gpu={query}", "--format=csv")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Reserve the name before measuring, so a taken name cannot waste a run.
     with open(out, "x", encoding="utf-8") as results:
-        source = torch.ones(COPY_BYTES // 2, dtype=torch.bfloat16, device="cuda")
-        target = torch.empty_like(source)
-        copy = timed(lambda: target.copy_(source))
-        one = torch.zeros(1, device="cuda")
-        floor = timed(lambda: one.add_(1))
-        del source, target, one
-        torch.cuda.empty_cache()
-        launch = statistics.median(floor)
-        bandwidth = bandwidth_from(statistics.median(copy), launch)
-        record = {
-            "protocol_commit": command("git", "rev-parse", "HEAD"),
-            "copy_bytes_read_and_written": 2 * COPY_BYTES,
-            "copy_seconds": copy,
-            "floor_seconds": floor,
-            "bandwidth_bytes_per_second": bandwidth,
-            "launch_floor_seconds": launch,
-            "predicted": predictions(bandwidth, launch),
-            "torch": torch.__version__,
-            "cuda": torch.version.cuda,
-            "triton_windows": metadata.version("triton-windows"),
-            "windows": platform.version(),
-            "gpu_query_before": load_before,
-            "gpu_query_after": command("nvidia-smi", f"--query-gpu={query}", "--format=csv"),
-        }
-        json.dump(record, results, indent=2)
-        results.write("\n")
+        try:
+            source = torch.ones(COPY_BYTES // 2, dtype=torch.bfloat16, device="cuda")
+            target = torch.empty_like(source)
+            copy = timed(lambda: target.copy_(source))
+            one = torch.zeros(1, device="cuda")
+            floor = timed(lambda: one.add_(1))
+            del source, target, one
+            torch.cuda.empty_cache()
+            launch = statistics.median(floor)
+            bandwidth = bandwidth_from(statistics.median(copy), launch)
+            record = {
+                "protocol_commit": command("git", "rev-parse", "HEAD"),
+                "copy_bytes_read_and_written": 2 * COPY_BYTES,
+                "copy_seconds": copy,
+                "floor_seconds": floor,
+                "bandwidth_bytes_per_second": bandwidth,
+                "launch_floor_seconds": launch,
+                "predicted": predictions(bandwidth, launch),
+                "torch": torch.__version__,
+                "cuda": torch.version.cuda,
+                "triton_windows": metadata.version("triton-windows"),
+                "windows": platform.version(),
+                "gpu_query_before": load_before,
+                "gpu_query_after": command("nvidia-smi", f"--query-gpu={query}", "--format=csv"),
+            }
+            json.dump(record, results, indent=2)
+            results.write("\n")
+            results.flush()
+        except BaseException:
+            try:
+                results.close()
+            finally:
+                out.unlink()
+            raise
 
 
 if __name__ == "__main__":
