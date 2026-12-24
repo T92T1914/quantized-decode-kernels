@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before any kernel was timed. The prediction in that section replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -108,7 +108,7 @@ Python launches the work of a step and the card runs it. A step that takes longe
 
 ## Explaining a miss
 
-This section was written on December 24, 2026, after the calibration and before any kernel was timed.
+This section was written on December 24, 2026, after the calibration and before the time of any kernel had been read. A timing made on that day was set aside unread, because another program was using the card.
 
 A median more than 25 percent away from its prediction is a miss. `F` is the time of one particular short call, the addition to one number. A path may need longer than that for any call at all, and the calls on the matrix of 8 rows and 128 columns show how long. Let `C` be their median for the path. A miss is explained by the cost of a call when the timing lies within 25 percent of
 
@@ -118,7 +118,9 @@ C + bytes / B
 
 For example, let a prediction of 20 microseconds hold 10 for `F`, and let the path take 30 for its smallest call. The time with its own call is then 40 microseconds. A timing of 35 is a miss that this explains, and a timing of 60 is not.
 
-A step of the decoder that the record marks is explained by its launches. Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rule for the kernels.
+The rule says where the time went and not that the bandwidth model holds. When `C` is much larger than `bytes / B`, the 25 percent are mostly a part of `C`, and the bytes could take several times as long as predicted without breaking the rule. In the example they may take up to 20 microseconds, twice the prediction. The table of the timings therefore shows `C` beside every row. It marks a miss explained by the cost of a call with `c` and one that is not explained with `n`.
+
+A decode step that the record marks is explained by its launches when its time lies within 25 percent of the median time of launching it. A saving is explained by launches when one of its two steps is. Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rule for the kernels.
 
 ## Limits
 
