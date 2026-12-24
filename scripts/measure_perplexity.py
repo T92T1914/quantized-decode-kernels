@@ -41,8 +41,8 @@ def main(paths=None, device="cuda", load=Decoder, packages=(), description=__doc
         "--path",
         action="append",
         metavar="NAME",
-        help='path to score, named as in docs/perplexity.md, such as "int4 CUDA". It can be given '
-        "more than once, and without it every path is scored",
+        help="path to score, named as in docs/perplexity.md. It can be given more than once, and "
+        "without it every path is scored",
     )
     arguments = parser.parse_args()
     refuse_a_changed_tree()
