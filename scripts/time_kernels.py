@@ -24,6 +24,11 @@ SMALLEST = (8, 128)
 SETTLE_SECONDS = 1.0
 
 
+def refuse_a_changed_tree():
+    if command("git", "status", "--porcelain"):
+        raise SystemExit("the tree must be clean so the results can name the commit they ran from")
+
+
 def committed_calibration(path):
     """The calibration record, which must be in the history that the timing runs from."""
     command("git", "ls-files", "--error-unmatch", str(path))
@@ -43,6 +48,18 @@ def predictions_for(paths, calibration):
     if missing := cases - predicted.keys():
         raise SystemExit(f"the calibration record has no prediction for {sorted(missing)}")
     return predicted
+
+
+def describe_run(record, calibration, calibration_commit):
+    """Where the numbers of a run come from, and the card before it."""
+    record["commit"] = command("git", "rev-parse", "HEAD")
+    record["calibration"] = calibration.name
+    record["calibration_commit"] = calibration_commit
+    record["torch"] = torch.__version__
+    record["cuda"] = torch.version.cuda
+    record["triton_windows"] = metadata.version("triton-windows")
+    record["windows"] = platform.version()
+    record["gpu_query_before"] = card_state()
 
 
 def layer(rows, cols):
@@ -103,21 +120,13 @@ def main(paths=None):
     parser.add_argument("calibration", type=Path, help="committed file of measure_bandwidth.py")
     parser.add_argument("out", type=Path, help="results file to create, which must not exist")
     arguments = parser.parse_args()
-    if command("git", "status", "--porcelain"):
-        raise SystemExit("the tree must be clean so the results can name the commit they ran from")
+    refuse_a_changed_tree()
     calibration, calibration_commit = committed_calibration(arguments.calibration.resolve())
     if paths is None:
         from quantized_decode_kernels.paths import PATHS as paths
     predicted = predictions_for(paths, calibration)
     with new_results_file(arguments.out.resolve()) as record:
-        record["commit"] = command("git", "rev-parse", "HEAD")
-        record["calibration"] = arguments.calibration.name
-        record["calibration_commit"] = calibration_commit
-        record["torch"] = torch.__version__
-        record["cuda"] = torch.version.cuda
-        record["triton_windows"] = metadata.version("triton-windows")
-        record["windows"] = platform.version()
-        record["gpu_query_before"] = card_state()
+        describe_run(record, arguments.calibration, calibration_commit)
         time_everything(paths, predicted, record)
         torch.cuda.empty_cache()
         record["gpu_query_after"] = card_state()

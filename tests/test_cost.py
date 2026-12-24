@@ -15,8 +15,10 @@ from quantized_decode_kernels.cost import (
     copies_table,
     decode_step_bytes,
     predict_seconds,
+    step_table,
     table,
     weight_bytes,
+    whole_step_bytes,
 )
 from quantized_decode_kernels.quantize import quantize_int4, quantize_int8
 
@@ -53,6 +55,28 @@ def test_the_document_holds_the_table_the_code_computes():
         assert f"{decode_step_bytes(fmt, 1):,}" in DOC
 
 
+def test_the_bytes_of_a_whole_step_counted_by_hand():
+    # The output layer has 49152 rows of 2048 weights in 2 bytes. Each of 163 cached tokens has a
+    # key and a value of 2048 numbers in 2 bytes, in each of 24 layers.
+    output_layer = 49152 * 2048 * 2
+    cached = 163 * 24 * 2 * 2048 * 2
+    assert whole_step_bytes("int4", 1) == 857899008 + output_layer + cached
+    replaced = decode_step_bytes("bf16", 16)
+    assert whole_step_bytes("bf16", 16) == replaced + output_layer + 16 * cached
+    assert f"{output_layer:,} bytes of the output layer and {cached // 163:,} bytes" in DOC
+
+
+def test_the_document_holds_the_steps_the_code_computes():
+    assert step_table() in DOC
+
+
+@pytest.mark.parametrize("fmt, stated", [("int4", "2,365,587,456"), ("int8", "1,609,334,784")])
+def test_the_document_holds_the_bytes_that_a_step_saves(fmt, stated):
+    assert f"{stated} bytes less with `{fmt}`" in DOC
+    for batch in BATCHES:
+        assert f"{whole_step_bytes('bf16', batch) - whole_step_bytes(fmt, batch):,}" == stated
+
+
 @pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("rows, cols", SHAPES)
 def test_the_other_copies_hold_four_times_the_cache(fmt, rows, cols):
@@ -80,6 +104,11 @@ def test_the_protocol_predicts_every_case():
     for row in rows:
         moved = bytes_moved(row["format"], row["rows"], row["cols"], row["batch"])
         assert row["seconds"] == pytest.approx(1e-5 + moved / 1e9)
+    steps = protocol.step_predictions(1e9, 1e-5)
+    assert [(s["format"], s["batch"]) for s in steps] == list(itertools.product(FORMATS, BATCHES))
+    # Both numbers by hand, from the bytes of `int4` at batch 1 on the page.
+    assert steps[0]["seconds"] == pytest.approx(1e-5 + 1.091272704)
+    assert steps[0]["saved_seconds"] == pytest.approx(2.365587456)
     copy = 2 * protocol.COPY_BYTES / 1e9 + 1e-5
     assert protocol.bandwidth_from(copy, 1e-5) == pytest.approx(1e9)
     with pytest.raises(ValueError):
