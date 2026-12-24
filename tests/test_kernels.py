@@ -1,4 +1,4 @@
-"""The CUDA kernels against the float32 reference. Skipped where torch sees no CUDA card."""
+"""The kernels against the float32 reference. Skipped where torch sees no CUDA card."""
 
 from functools import lru_cache
 
@@ -19,10 +19,15 @@ from quantized_decode_kernels.reference import reference_linear, tolerance
 if not torch.cuda.is_available():
     pytest.skip("needs a CUDA card", allow_module_level=True)
 
-from quantized_decode_kernels import cuda_kernels  # noqa: E402
+from quantized_decode_kernels import cuda_kernels, triton_kernels  # noqa: E402
 
 QUANTIZERS = {"int4": quantize_int4, "int8": quantize_int8}
 both_formats = pytest.mark.parametrize("fmt", QUANTIZERS)
+
+
+@pytest.fixture(params=[cuda_kernels, triton_kernels], ids=["cuda", "triton"])
+def kernels(request):
+    return request.param
 
 
 @lru_cache(maxsize=None)
@@ -45,8 +50,8 @@ def on_card(q):
     return type(q)(*(t.cuda() for t in q))
 
 
-def run(x, q):
-    y = cuda_kernels.linear(x.cuda(), on_card(q))
+def run(kernels, x, q):
+    y = kernels.linear(x.cuda(), on_card(q))
     assert y.dtype == torch.bfloat16 and y.is_cuda
     return y.cpu()
 
@@ -59,17 +64,17 @@ def inside(y, x, q):
 @both_formats
 @pytest.mark.parametrize("rows, cols", SHAPES)
 @pytest.mark.parametrize("batch", BATCHES)
-def test_every_layer_shape_and_batch_is_inside_the_tolerance(fmt, rows, cols, batch):
+def test_every_layer_shape_and_batch_is_inside_the_tolerance(kernels, fmt, rows, cols, batch):
     x, q = activations(batch, cols), weight(fmt, rows, cols)
-    assert inside(run(x, q), x, q).all()
+    assert inside(run(kernels, x, q), x, q).all()
 
 
 @both_formats
 @pytest.mark.parametrize("rows, cols", SHAPES)
-def test_unit_vectors_return_every_stored_weight_exactly(fmt, rows, cols):
+def test_unit_vectors_return_every_stored_weight_exactly(kernels, fmt, rows, cols):
     # Row j of the result is column j of the matrix, so one wrong nibble, scale or position fails.
     q = weight(fmt, rows, cols)
-    y = run(torch.eye(cols, dtype=torch.bfloat16), q)
+    y = run(kernels, torch.eye(cols, dtype=torch.bfloat16), q)
     assert torch.equal(y.T, dequantize(q).to(torch.bfloat16))
 
 
@@ -80,9 +85,9 @@ EDGES += [("int8", 1, 16), ("int8", 7, 48), ("int8", 9, 528), ("int8", 17, 2048 
 
 @pytest.mark.parametrize("fmt, rows, cols", EDGES)
 @pytest.mark.parametrize("batch", [1, 3, 5, 31, 33])
-def test_partial_blocks_warps_and_tiles(fmt, rows, cols, batch):
+def test_partial_blocks_warps_and_tiles(kernels, fmt, rows, cols, batch):
     x, q = activations(batch, cols), weight(fmt, rows, cols)
-    assert inside(run(x, q), x, q).all()
+    assert inside(run(kernels, x, q), x, q).all()
 
 
 def damaged(fmt):
@@ -107,12 +112,12 @@ def damaged(fmt):
 
 
 @both_formats
-def test_the_tolerance_catches_likely_kernel_mistakes(fmt):
+def test_the_tolerance_catches_likely_kernel_mistakes(kernels, fmt):
     q, mistakes = damaged(fmt)
     x = activations(4, 2048)
-    assert inside(run(x, q), x, q).all()
+    assert inside(run(kernels, x, q), x, q).all()
     for name, wrong in mistakes.items():
-        caught = ~inside(run(x, wrong), x, q)
+        caught = ~inside(run(kernels, x, wrong), x, q)
         assert caught.float().mean() > 0.5, name
 
 
@@ -124,28 +129,28 @@ def one_element_in(tensor):
 
 
 @both_formats
-def test_views_give_the_same_result_as_copies(fmt):
+def test_views_give_the_same_result_as_copies(kernels, fmt):
     q = weight(fmt, 64, 2048)
     x = activations(3, 2048)
-    expected = run(x, q)
-    # A view that starts one element into its storage is contiguous but not aligned for the kernel.
+    expected = run(kernels, x, q)
+    # A view that starts one element into its storage is contiguous but not on a 16 byte boundary.
     moved = [one_element_in(t.cuda()) for t in (x, *q)]
-    assert torch.equal(cuda_kernels.linear(moved[0], type(q)(*moved[1:])).cpu(), expected)
+    assert torch.equal(kernels.linear(moved[0], type(q)(*moved[1:])).cpu(), expected)
     # Transposed storage for the activations and for every part of the weight.
     turned = type(q)(*(t.cuda().t().contiguous().t() for t in q))
     assert not turned[0].is_contiguous()
-    assert torch.equal(cuda_kernels.linear(x.cuda().t().contiguous().t(), turned).cpu(), expected)
+    assert torch.equal(kernels.linear(x.cuda().t().contiguous().t(), turned).cpu(), expected)
 
 
 @both_formats
-def test_empty_batch_and_empty_matrix(fmt):
+def test_empty_batch_and_empty_matrix(kernels, fmt):
     q = weight(fmt, 64, 2048)
-    assert run(torch.zeros(0, 2048, dtype=torch.bfloat16), q).shape == (0, 64)
+    assert run(kernels, torch.zeros(0, 2048, dtype=torch.bfloat16), q).shape == (0, 64)
     none = type(q)(*(t[:0] for t in q))
-    assert run(activations(2, 2048), none).shape == (2, 0)
+    assert run(kernels, activations(2, 2048), none).shape == (2, 0)
 
 
-def test_wrong_arguments_raise():
+def test_wrong_arguments_raise(kernels):
     x = activations(2, 256).cuda()
     four, eight = on_card(weight("int4", 8, 256)), on_card(weight("int8", 8, 256))
     bad = [
@@ -164,17 +169,56 @@ def test_wrong_arguments_raise():
         (x, eight._replace(values=eight.values.byte())),
         (x, eight._replace(scale=eight.scale[:4])),
         (x, eight._replace(scale=eight.scale.cpu())),
-        (x[:, :24], Int8Weight(eight.values[:, :24], eight.scale)),
+        (x.cpu(), weight("int4", 8, 256)),
+        (x.cpu(), weight("int8", 8, 256)),
     ]
     for arguments in bad:
         with pytest.raises(RuntimeError):
-            cuda_kernels.linear(*arguments)
+            kernels.linear(*arguments)
+
+
+@both_formats
+def test_triton_writes_nothing_outside_the_result(fmt):
+    # 9 rows and 3 vectors fill neither the last block of 8 rows nor the tile of 4 vectors.
+    q, x = on_card(weight(fmt, 9, 256)), activations(3, 256).cuda()
+    around = torch.full((64 + 3 * 9 + 64,), 7.0, dtype=torch.bfloat16, device="cuda")
+    y = around[64:-64].view(3, 9)
+    run_kernel = {"int4": triton_kernels._run_int4, "int8": triton_kernels._run_int8}[fmt]
+    run_kernel(x, *q, y)
+    assert torch.equal(y, triton_kernels.linear(x, q))
+    assert (around[:64] == 7).all() and (around[-64:] == 7).all()
+
+
+def expanded(shape, dtype):
+    """One stored element behind every position, so a large size takes no memory."""
+    return torch.zeros([1] * len(shape), dtype=dtype, device="cuda").expand(shape)
+
+
+def test_triton_refuses_what_its_kernels_cannot_address(monkeypatch):
+    x, q = activations(2, 256).cuda(), on_card(weight("int8", 8, 256))
+    rows = 2**31 // 256
+    large = Int8Weight(expanded((rows, 256), torch.int8), expanded((rows,), torch.bfloat16))
+    with pytest.raises(RuntimeError, match="values has 2"):
+        triton_kernels.linear(x, large)
+    with pytest.raises(RuntimeError, match="more than 1048560 vectors"):
+        triton_kernels.linear(expanded((1048561, 256), torch.bfloat16), q)
+    # The machine has one card, so a second one is only pretended.
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
+    with pytest.raises(RuntimeError, match="not on card 1"):
+        triton_kernels.linear(x, q)
+
+
+def test_an_int8_input_size_that_is_not_a_multiple_of_16():
+    x, q = activations(2, 24), weight("int8", 8, 24)
+    with pytest.raises(RuntimeError):
+        run(cuda_kernels, x, q)
+    assert inside(run(triton_kernels, x, q), x, q).all()
 
 
 @both_formats
 @pytest.mark.parametrize("batch", [1, 3])
-def test_opcheck(fmt, batch):
-    operator = {"int4": cuda_kernels.int4_linear, "int8": cuda_kernels.int8_linear}[fmt]
+def test_opcheck(kernels, fmt, batch):
+    operator = {"int4": kernels.int4_linear, "int8": kernels.int8_linear}[fmt]
     arguments = (activations(batch, 256).cuda(), *on_card(weight(fmt, 8, 256)))
     results = torch.library.opcheck(operator, arguments)
     assert set(results.values()) == {"SUCCESS"}
