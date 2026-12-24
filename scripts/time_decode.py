@@ -4,7 +4,6 @@ Run it only with the machine's lock held.
 """
 
 import argparse
-import hashlib
 import statistics
 import sys
 import time
@@ -23,23 +22,12 @@ from time_kernels import (  # noqa: E402
 
 from quantized_decode_kernels.cost import BATCHES  # noqa: E402
 from quantized_decode_kernels.decoder import Cache, Decoder  # noqa: E402
+from quantized_decode_kernels.pins import MODEL, refuse_other_files  # noqa: E402
 from quantized_decode_kernels.results import new_results_file  # noqa: E402
 
-# The SHA-256 of the two files that define the model, at the revision in docs/choices.md.
-MODEL = {
-    "config.json": "33397f6af8090f7290f27ce6fb1cd23a95fd0915a5c648dfd10b6002aaf7fc48",
-    "model.safetensors": "1193528982f4ac0c0b707ce36fd7dc03a0ef6f3e1a432deb886dce2e90c300c0",
-}
 PROMPT = 128
 # True for a step that could not meet its prediction with any kernel.
 MARK = "launches_exceed_prediction"
-
-
-def refuse_another_model(folder):
-    for name, expected in MODEL.items():
-        with open(folder / name, "rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() != expected:
-                raise SystemExit(f"{name} is not the file at the revision in docs/choices.md")
 
 
 def predictions_for(paths, calibration):
@@ -142,7 +130,7 @@ def main(paths=None, device="cuda"):
     parser.add_argument("out", type=Path, help="results file to create, which must not exist")
     arguments = parser.parse_args()
     refuse_a_changed_tree()
-    refuse_another_model(arguments.model)
+    refuse_other_files(arguments.model, MODEL)
     calibration, calibration_commit = committed_calibration(arguments.calibration.resolve())
     if paths is None:
         from quantized_decode_kernels.paths import PATHS as paths

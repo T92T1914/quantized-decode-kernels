@@ -30,6 +30,7 @@ nvidia-cuda-runtime==13.0.88
 nvidia-nvvm==13.0.88
 packaging==26.4
 pluggy==1.7.0
+pyarrow==27.0.0
 pydantic==2.14.4
 pydantic_core==2.50.5
 Pygments==2.21.1
