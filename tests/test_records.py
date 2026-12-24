@@ -1,13 +1,17 @@
 """The records in results/ follow from their own samples."""
 
 import json
+import math
 import statistics
 from pathlib import Path
 
 import pytest
 from conftest import load_script
 
-RESULTS = Path(__file__).resolve().parents[1] / "results"
+from quantized_decode_kernels import perplexity
+
+ROOT = Path(__file__).resolve().parents[1]
+RESULTS = ROOT / "results"
 CALIBRATIONS = sorted(RESULTS.glob("bandwidth-*.json"))
 
 
@@ -26,3 +30,12 @@ def test_a_calibration_record_follows_from_its_samples(file, monkeypatch):
     assert record["bandwidth_bytes_per_second"] == bandwidth
     assert record["predicted"] == script.predictions(bandwidth, floor)
     assert record["predicted_steps"] == script.step_predictions(bandwidth, floor)
+
+
+def test_the_document_holds_the_recorded_perplexities():
+    record = json.loads((RESULTS / "perplexity-20261224.json").read_text(encoding="utf-8"))
+    assert len({s["path"] for s in record["scores"]}) == 6
+    for s in record["scores"]:
+        mean = s["negative_log_likelihood"] / s["predicted_tokens"]
+        assert s["perplexity"] == pytest.approx(math.exp(mean), rel=1e-12)
+    assert perplexity.table(record) in (ROOT / "docs" / "perplexity.md").read_text(encoding="utf-8")
