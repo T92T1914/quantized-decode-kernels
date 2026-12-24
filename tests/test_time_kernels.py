@@ -14,6 +14,8 @@ from quantized_decode_kernels.cost import copies_to_time
 def script(monkeypatch, time_kernels):
     monkeypatch.setattr(time_kernels, "layer", lambda rows, cols: torch.zeros(rows, 1))
     monkeypatch.setattr(time_kernels, "activations", lambda batch, cols: torch.zeros(batch, 1))
+    monkeypatch.setattr(time_kernels, "SETTLE_SECONDS", 0)
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda: None)
     return time_kernels
 
 
@@ -25,12 +27,28 @@ def test_every_call_reads_the_next_copy(script, monkeypatch):
     read = []
     monkeypatch.setattr(script, "timed", lambda operation: [operation() for _ in range(7)])
     watched = path(call=lambda x, w: read.append((w.data_ptr(), len(x))))
+    # The clock passes the settling time of one second after two calls.
+    clock = iter([0.0, 0.5, 0.9, 1.1])
+    monkeypatch.setattr(script, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
+    monkeypatch.setattr(script, "SETTLE_SECONDS", 1.0)
     assert [batch for batch, _ in script.time_path(watched, 8, 128, 3, [1, 2])] == [1, 2]
     copies = [copy for copy, _ in read]
     assert len(set(copies[:3])) == 3
-    assert copies == (copies[:3] * 6)[:16]
-    # One call for each batch size comes before the first timing.
-    assert [batch for _, batch in read] == [1, 2] + [1] * 7 + [2] * 7
+    assert copies == (copies[:3] * 6)[:18]
+    # One call for each batch size and the settling calls come before the first timing.
+    assert [batch for _, batch in read] == [1, 2] + [1, 1] + [1] * 7 + [2] * 7
+
+
+def test_a_timing_reads_as_many_copies_as_it_records(script, monkeypatch):
+    read = set()
+    monkeypatch.setattr(script, "SHAPES", [(8192, 2048)])
+    monkeypatch.setattr(script, "BATCHES", [1])
+    monkeypatch.setattr(script, "card_state", lambda: "stand in")
+    monkeypatch.setattr(script, "timed", lambda operation: [operation() or 1.0 for _ in range(50)])
+    watched = path(call=lambda x, w: read.add(w.data_ptr()) if len(w) == 8192 else None)
+    record = {}
+    script.time_everything({"one": watched}, {("int4", 8192, 2048, 1): 1.0}, record)
+    assert record["timings"][0]["copies"] == len(read) == 35
 
 
 class Machine:

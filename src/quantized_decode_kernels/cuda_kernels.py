@@ -13,8 +13,9 @@ if not LIBRARY.exists():
     raise ImportError(f"{LIBRARY} does not exist. Run: python scripts/build_cuda.py")
 torch.ops.load_library(LIBRARY)
 # Git ignores the library, so a clean tree does not show that it was built from these sources.
-if torch.ops.quantized_decode_kernels.cuda_sources_hash() != sources_hash():
-    raise ImportError(f"{LIBRARY} is older than csrc. Run: python scripts/build_cuda.py")
+built_from = getattr(torch.ops.quantized_decode_kernels, "cuda_sources_hash", lambda: None)
+if built_from() != sources_hash():
+    raise ImportError(f"{LIBRARY} was not built from csrc. Run: python scripts/build_cuda.py")
 
 int4_linear = torch.ops.quantized_decode_kernels.int4_linear_cuda.default
 int8_linear = torch.ops.quantized_decode_kernels.int8_linear_cuda.default

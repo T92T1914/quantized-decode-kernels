@@ -74,6 +74,8 @@ The largest set takes 336 MB on the card. The same rule applies to every kernel 
 
 `scripts/time_kernels.py` applies this protocol to the kernels. It takes the committed calibration record, copies each prediction from it and refuses a record that is not part of the history it runs from. It also refuses a CUDA library that was built from other sources than those in `csrc`. Six paths are timed for every layer shape and batch size.
 
+Before the first timing of a shape, each path is called once for every batch size and then runs for one second without being timed. Triton compiles its kernels in those first calls, and the card may lower its clocks while it waits. The card's clocks and load are recorded after each shape.
+
 | Path | Weights | What runs |
 |---|---|---|
 | `int4 CUDA`, `int4 Triton` | 4 bit | The two kernels of this project |

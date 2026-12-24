@@ -1,5 +1,6 @@
 """The compared paths on the card. Skipped where torch sees no CUDA card."""
 
+import importlib
 import itertools
 
 import pytest
@@ -11,6 +12,7 @@ from quantized_decode_kernels.quantize import GROUP
 if not torch.cuda.is_available():
     pytest.skip("needs a CUDA card", allow_module_level=True)
 
+from quantized_decode_kernels import cuda_kernels, sources  # noqa: E402
 from quantized_decode_kernels.paths import PATHS  # noqa: E402
 
 
@@ -41,9 +43,16 @@ def test_the_timing_script_runs_every_case_on_the_card(time_kernels, monkeypatch
         return [operation().isfinite().all().item() for _ in range(2)]
 
     monkeypatch.setattr(time_kernels, "timed", run_twice)
+    monkeypatch.setattr(time_kernels, "SETTLE_SECONDS", 0)
     cases = itertools.product(FORMATS, SHAPES, BATCHES)
     record = {}
     predicted = {(fmt, *shape, batch): 1.0 for fmt, shape, batch in cases}
     time_kernels.time_everything(PATHS, predicted, record)
     assert len(record["timings"]) == len(PATHS) * len(SHAPES) * len(BATCHES)
     assert all(t["seconds"] == [True, True] for t in record["smallest_calls"] + record["timings"])
+
+
+def test_a_library_built_from_other_sources_is_refused(monkeypatch):
+    monkeypatch.setattr(sources, "sources_hash", lambda: "the hash of other sources")
+    with pytest.raises(ImportError, match="was not built from csrc"):
+        importlib.reload(cuda_kernels)

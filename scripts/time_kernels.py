@@ -6,6 +6,7 @@ import json
 import platform
 import statistics
 import sys
+import time
 from importlib import metadata
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from quantized_decode_kernels.results import new_results_file  # noqa: E402
 
 # A call on a matrix of 8 rows and 128 columns moves almost nothing. Its time is the cost of a call.
 SMALLEST = (8, 128)
+SETTLE_SECONDS = 1.0
 
 
 def committed_calibration(path):
@@ -59,10 +61,14 @@ def time_path(path, rows, cols, copies, batches):
     sets = [t.unsqueeze(0).repeat(copies, *[1] * t.dim()) for t in stored]
     turn = itertools.cycle([tuple(t[i] for t in sets) for i in range(copies)])
     inputs = [activations(batch, cols) for batch in batches]
-    # Triton compiles a kernel in its first call for a batch size. Doing that here, for every batch
-    # size, keeps a compilation from leaving the card idle right before a timing.
+    # Triton compiles a kernel in its first call for a batch size, and the card may lower its clocks
+    # meanwhile. All of that happens here, and a second of untimed work follows on every path.
     for x in inputs:
         path.call(x, *next(turn))
+    until = time.perf_counter() + SETTLE_SECONDS
+    while time.perf_counter() < until:
+        path.call(inputs[0], *next(turn))
+        torch.cuda.synchronize()
     for batch, x in zip(batches, inputs, strict=True):
         yield batch, timed(lambda x=x: path.call(x, *next(turn)))
 
