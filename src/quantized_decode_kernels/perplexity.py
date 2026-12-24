@@ -43,3 +43,20 @@ def table(record: dict) -> str:
         rise = "" if s["format"] == "bf16" else f"{percent:.2f} percent"
         lines.append(f"| `{s['path']}` | `{s['format']}` | {s['perplexity']:.4f} | {rise} |")
     return "\n".join(lines)
+
+
+def comparison_table(recorded: dict, compared: dict) -> str:
+    """The 4 bit scores of both records beside the 16 bit score of the code that ran each."""
+    scores = {s["path"]: s["perplexity"] for r in (recorded, compared) for s in r["scores"]}
+    lines = ["| Weights | Perplexity | In 16 bits | Rise |", "|---|---|---|---|"]
+    for name, baseline in [
+        ("int4 CUDA", "bf16 matmul"),
+        ("int4 float32 scale", "bf16 matmul"),
+        ("int4 searched range", "bf16 matmul"),
+        ("int4 torchao", "bf16 transformers"),
+        ("int4 torchao HQQ", "bf16 transformers"),
+    ]:
+        rise = 100 * (scores[name] / scores[baseline] - 1)
+        cells = f"{scores[name]:.4f} | {scores[baseline]:.4f} | {rise:.2f} percent"
+        lines.append(f"| `{name}` | {cells} |")
+    return "\n".join(lines)

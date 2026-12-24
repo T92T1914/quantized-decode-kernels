@@ -20,6 +20,7 @@ cuda = [
     "nvidia-nvvm==13.0.88",
     "ninja==1.13.2",
 ]
+compare = ["torchao==0.18.0", "transformers==5.27.1"]
 test = ["pytest>=9,<10", "transformers==5.27.1"]
 
 [tool.setuptools.packages.find]

@@ -31,8 +31,9 @@ def read_tokens(tokenizer_file, text_file):
     return torch.tensor(encoding.ids)
 
 
-def main(paths=None, device="cuda"):
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(paths=None, device="cuda", load=Decoder, packages=(), description=__doc__):
+    """`load` turns the model folder, an entry of `paths` and the device into what is scored."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("model", type=Path, help="folder with the model and its tokenizer")
     parser.add_argument("text", type=Path, help="folder with the parquet file of the text")
     parser.add_argument("out", type=Path, help="results file to create, which must not exist")
@@ -40,8 +41,8 @@ def main(paths=None, device="cuda"):
         "--path",
         action="append",
         metavar="NAME",
-        help='path to score, named as in docs/model.md, such as "int4 CUDA". It can be given more '
-        "than once, and without it every path is scored",
+        help='path to score, named as in docs/perplexity.md, such as "int4 CUDA". It can be given '
+        "more than once, and without it every path is scored",
     )
     arguments = parser.parse_args()
     refuse_a_changed_tree()
@@ -57,6 +58,7 @@ def main(paths=None, device="cuda"):
         record["commit"] = command("git", "rev-parse", "HEAD")
         record["torch"] = torch.__version__
         record["cuda"] = torch.version.cuda
+        record |= {package: metadata.version(package) for package in packages}
         record["sha256"] = pins.MODEL | pins.TOKENIZER | pins.TEXT
         record["tokens"] = len(tokens)
         record["window"] = perplexity.WINDOW
@@ -65,7 +67,7 @@ def main(paths=None, device="cuda"):
             record["gpu_query_before"] = card_state()
         record["scores"] = []
         for name in names:
-            decoder = Decoder(arguments.model, paths[name], device)
+            decoder = load(arguments.model, paths[name], device)
             result = perplexity.score(decoder, tokens.to(device), perplexity.WINDOW)
             record["scores"].append({"path": name, "format": paths[name].fmt, **result})
             print(f"{name}: perplexity {result['perplexity']:.4f}", flush=True)
