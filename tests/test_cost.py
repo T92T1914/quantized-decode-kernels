@@ -7,11 +7,16 @@ import torch
 
 from quantized_decode_kernels.cost import (
     BATCHES,
+    CACHE_BYTES,
     FORMATS,
+    SHAPES,
     bytes_moved,
+    copies_to_time,
+    copies_table,
     decode_step_bytes,
     predict_seconds,
     table,
+    weight_bytes,
 )
 from quantized_decode_kernels.quantize import quantize_int4, quantize_int8
 
@@ -46,6 +51,19 @@ def test_the_document_holds_the_table_the_code_computes():
     assert table() in DOC
     for fmt in FORMATS:
         assert f"{decode_step_bytes(fmt, 1):,}" in DOC
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("rows, cols", SHAPES)
+def test_the_other_copies_hold_four_times_the_cache(fmt, rows, cols):
+    # Every other copy is read between two reads of the same one.
+    between = (copies_to_time(fmt, rows, cols) - 1) * weight_bytes(fmt, rows, cols)
+    assert CACHE_BYTES == 73728 * 1024
+    assert between >= 4 * CACHE_BYTES
+
+
+def test_the_document_holds_the_copies_the_code_computes():
+    assert copies_table() in DOC
 
 
 def test_the_protocol_predicts_every_case():

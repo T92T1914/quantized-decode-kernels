@@ -7,6 +7,8 @@ BATCHES = (1, 2, 4, 8, 16)
 # (rows, cols) of the three linear layer shapes, and how many of each one decoder layer has.
 SHAPES = {(2048, 2048): 4, (8192, 2048): 2, (2048, 8192): 1}
 DECODER_LAYERS = 24
+# The L2 cache of an RTX 4090, from the source cited in docs/model.md.
+CACHE_BYTES = 73728 * 1024
 
 
 def weight_bytes(fmt: str, rows: int, cols: int) -> int:
@@ -39,6 +41,22 @@ def table() -> str:
         for rows, cols in SHAPES:
             counts = " | ".join(f"{bytes_moved(fmt, rows, cols, b):,}" for b in BATCHES)
             lines.append(f"| `{fmt}` | {rows} by {cols} | {counts} |")
+    return "\n".join(lines)
+
+
+def copies_to_time(fmt: str, rows: int, cols: int) -> int:
+    """Copies of a layer's weights that a timing reads in turn. The others hold 4 caches or more."""
+    others = -(-4 * CACHE_BYTES // weight_bytes(fmt, rows, cols))
+    return 1 + others
+
+
+def copies_table() -> str:
+    """The numbers of copies in docs/model.md, as Markdown."""
+    lines = ["| Format | Rows by columns | Bytes of one copy | Copies |", "|---|---|---|---|"]
+    for fmt in FORMATS:
+        for rows, cols in SHAPES:
+            size, copies = weight_bytes(fmt, rows, cols), copies_to_time(fmt, rows, cols)
+            lines.append(f"| `{fmt}` | {rows} by {cols} | {size:,} | {copies} |")
     return "\n".join(lines)
 
 

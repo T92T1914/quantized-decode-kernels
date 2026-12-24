@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The section on weights and the cache and the limit on cached activations were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -50,6 +50,30 @@ One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of
 
 A kernel is later timed the same way, one call followed by a wait for the card, so that `F` covers the same overhead in both.
 
+## Weights and the cache
+
+The weights of one layer take between 2.2 and 33.6 MB, and the L2 cache of an RTX 4090 holds 73,728 KB of 1,024 bytes, or 75.5 MB ([NVIDIA Ada GPU Architecture](https://images.nvidia.com/aem-dam/Solutions/geforce/ada/nvidia-ada-gpu-architecture.pdf), specification table). A timing that calls one layer again and again could therefore read the weights from the cache from the second call on, while the model divides their bytes by the bandwidth of device memory. A decode step does not repeat a layer. It reads the weights of 168 layers one after another, which is 856 MB in 4 bits and more in the other formats.
+
+A kernel timing therefore holds several copies of the layer's weights and reads a different copy in each call, in a fixed order. Between two reads of the same copy, all the other copies are read. The number of copies is the smallest for which those others hold at least four times the size of the cache. A cache that drops the data left unused for the longest time then holds nothing of the next copy. The whitepaper does not give the rule the card follows. Under any rule, less than a quarter of the weights read over many calls can come from the cache, because the copies together hold more than four times its size.
+
+| Format | Rows by columns | Bytes of one copy | Copies |
+|---|---|---|---|
+| `int4` | 2048 by 2048 | 2,228,224 | 137 |
+| `int4` | 8192 by 2048 | 8,912,896 | 35 |
+| `int4` | 2048 by 8192 | 8,912,896 | 35 |
+| `int8` | 2048 by 2048 | 4,198,400 | 73 |
+| `int8` | 8192 by 2048 | 16,793,600 | 19 |
+| `int8` | 2048 by 8192 | 16,781,312 | 19 |
+| `bf16` | 2048 by 2048 | 8,388,608 | 37 |
+| `bf16` | 8192 by 2048 | 33,554,432 | 10 |
+| `bf16` | 2048 by 8192 | 33,554,432 | 10 |
+
+The largest set takes 336 MB on the card. The same rule applies to every kernel and to the `torch.matmul` baseline.
+
 ## Limits
+
+A timing reads the same activations and may write its result to the same place in every call, so both are likely to be in the cache. In a decode step the activations are likely to be there too, because the layer before has just written them. The model counts activations and results at the bandwidth of device memory. They are at most 5.6 percent of the bytes of a call, for `int4` at 2048 by 2048 and batch 16.
+
+How the card replaces cached data is not known, so a part of the weights, less than a quarter, may still be read from the cache.
 
 A copy reads and writes in equal parts, while a matrix product mostly reads. The measured `B` is for one card under Windows with other processes able to use it.
