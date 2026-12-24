@@ -13,6 +13,12 @@
 #include <c10/util/TypeCast.h>
 #include <torch/library.h>
 
+#include <string>
+
+// scripts/build_cuda.py passes the letter h and the hash of the sources in this folder.
+#define QDK_TEXT(name) #name
+#define QDK_EXPANDED_TEXT(name) QDK_TEXT(name)
+
 namespace {
 
 using at::Tensor;
@@ -134,6 +140,9 @@ TORCH_LIBRARY(quantized_decode_kernels, m) {
   m.def(
       "int8_linear_cuda(Tensor x, Tensor values, Tensor scale) -> Tensor",
       {at::Tag::pt2_compliant_tag});
+  m.def("cuda_sources_hash() -> str", [] {
+    return std::string(QDK_EXPANDED_TEXT(QDK_SOURCES_HASH)).substr(1);
+  });
 }
 
 TORCH_LIBRARY_IMPL(quantized_decode_kernels, CUDA, m) {

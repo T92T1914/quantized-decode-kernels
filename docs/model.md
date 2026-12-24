@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The section on weights and the cache and the limit on cached activations were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -68,7 +68,20 @@ A kernel timing therefore holds several copies of the layer's weights and reads 
 | `bf16` | 8192 by 2048 | 33,554,432 | 10 |
 | `bf16` | 2048 by 8192 | 33,554,432 | 10 |
 
-The largest set takes 336 MB on the card. The same rule applies to every kernel and to the `torch.matmul` baseline.
+The largest set takes 336 MB on the card. The same rule applies to every kernel and to the `torch.matmul` baseline, for each of the three layer shapes.
+
+## Timing the kernels
+
+`scripts/time_kernels.py` applies this protocol to the kernels. It takes the committed calibration record, copies each prediction from it and refuses a record that is not part of the history it runs from. It also refuses a CUDA library that was built from other sources than those in `csrc`. Six paths are timed for every layer shape and batch size.
+
+| Path | Weights | What runs |
+|---|---|---|
+| `int4 CUDA`, `int4 Triton` | 4 bit | The two kernels of this project |
+| `int4 torch` | The same integers in 4 bits, in the layout of torch | `torch._weight_int4pack_mm`, an internal function of PyTorch |
+| `int8 CUDA`, `int8 Triton` | 8 bit | The two kernels of this project |
+| `bf16 matmul` | `bfloat16` | `torch.matmul`, the 16 bit baseline |
+
+Each path is also timed on a matrix of 8 rows and 128 columns. Such a call moves less than 3 kB and reads one copy of the weights again and again, probably from the cache. Its time shows what one call of that path costs. It is recorded to help explain a miss and does not enter a prediction.
 
 ## Limits
 
