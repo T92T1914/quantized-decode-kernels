@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 import sys
 from pathlib import Path
@@ -67,9 +68,10 @@ def small_model():
 
 
 @pytest.fixture
-def folder(small_model, tmp_path):
-    """The small model as a checkpoint."""
-    small_model.save_pretrained(tmp_path / "model")
+def folder(small_model, tmp_path, request):
+    """The small model as a checkpoint, in float32 unless a test asks for another type."""
+    dtype = getattr(request, "param", torch.float32)
+    copy.deepcopy(small_model).to(dtype).save_pretrained(tmp_path / "model")
     return tmp_path / "model"
 
 

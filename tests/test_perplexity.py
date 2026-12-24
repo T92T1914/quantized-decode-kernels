@@ -1,8 +1,10 @@
 """The perplexity and the download, on a small random model, a tiny text and no network."""
 
+import copy
 import io
 import json
 import math
+from importlib import metadata
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -12,7 +14,23 @@ from conftest import SCRIPTS, VOCABULARY, Dense, load_script
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 from quantized_decode_kernels import perplexity, pins
-from quantized_decode_kernels.decoder import Decoder
+from quantized_decode_kernels.decoder import ATTENTION, MLP, Decoder
+from quantized_decode_kernels.quantize import dequantize, quantize_int4, quantize_int8
+
+QUANTIZERS = {"int4": quantize_int4, "int8": quantize_int8}
+
+
+class Quantized(Dense):
+    """A path that multiplies by the weights a format stores, in float32."""
+
+    def __init__(self, fmt):
+        self.fmt = fmt
+
+    def store(self, dense):
+        return (dequantize(QUANTIZERS[self.fmt](dense)),)
+
+
+PATHS = {"bf16 matmul": Dense(), "int8 CUDA": Quantized("int8"), "int4 Triton": Quantized("int4")}
 
 
 def by_hand(model, tokens, length):
@@ -89,23 +107,79 @@ def start(script, monkeypatch, tmp_path, folder):
     monkeypatch.setattr(script, "command", lambda *args: f"answer to {args[1]}")
     out = tmp_path / "results" / "perplexity.json"
 
-    def start(changed=lambda: None):
+    def start(*options, changed=lambda: None, paths=PATHS, device="cpu"):
         monkeypatch.setattr(script, "refuse_a_changed_tree", changed)
-        monkeypatch.setattr("sys.argv", ["measure_perplexity.py", str(folder), str(text), str(out)])
-        script.main({script.BASELINE: Dense()}, "cpu")
+        arguments = [str(folder), str(text), str(out), *options]
+        monkeypatch.setattr("sys.argv", ["measure_perplexity.py", *arguments])
+        script.main(paths, device)
         return json.loads(out.read_text(encoding="utf-8"))
 
     start.out, start.model, start.text = out, folder, text
     return start
 
 
-def test_a_run_reads_the_text_and_writes_its_perplexity(start, small_model):
+def with_weights_of(model, fmt):
+    """The model of transformers with the stored weights of a format in its replaced layers."""
+    if fmt == "bf16":
+        return model
+    model = copy.deepcopy(model)
+    for layer in model.model.layers:
+        for name in ATTENTION + MLP:
+            weight = layer.get_submodule(name).weight
+            weight.data = dequantize(QUANTIZERS[fmt](weight.data))
+    return model
+
+
+def test_a_run_reads_the_text_and_scores_every_path(start, small_model):
     record = start()
-    total, count = by_hand(small_model, torch.tensor([5, 6, 7, 8, 9]), 4)
-    assert (record["tokens"], record["window"], record["predicted_tokens"]) == (5, 4, count)
-    assert record["perplexity"] == pytest.approx(math.exp(total / count), rel=1e-4)
+    assert (record["tokens"], record["window"]) == (5, 4)
     assert record["commit"] == "answer to rev-parse"
     assert record["sha256"] == pins.MODEL | pins.TOKENIZER | pins.TEXT
+    assert [(s["path"], s["format"]) for s in record["scores"]] == [
+        ("bf16 matmul", "bf16"),
+        ("int8 CUDA", "int8"),
+        ("int4 Triton", "int4"),
+    ]
+    for scored in record["scores"]:
+        model = with_weights_of(small_model, scored["format"])
+        total, count = by_hand(model, torch.tensor([5, 6, 7, 8, 9]), 4)
+        assert scored["predicted_tokens"] == count
+        assert scored["negative_log_likelihood"] == pytest.approx(total, rel=1e-5)
+        assert scored["perplexity"] == pytest.approx(math.exp(total / count), rel=1e-4)
+    # The formats lie further apart than that, so a score under the name of another path fails.
+    low, middle, high = sorted(s["perplexity"] for s in record["scores"])
+    assert middle > 1.001 * low and high > 1.001 * middle
+
+
+def test_a_run_scores_only_the_paths_it_is_given(start):
+    every = {s["path"]: s for s in start()["scores"]}
+    start.out.unlink()
+    given = ["int4 Triton", "bf16 matmul"]
+    scores = start("--path", given[0], "--path", given[1])["scores"]
+    assert scores == [every[name] for name in given]
+
+
+def test_an_unknown_path_is_refused_before_anything_is_scored(start, capsys):
+    with pytest.raises(SystemExit):
+        start("--path", "bf16 matmul", "--path", "int4 Cuda")
+    printed = capsys.readouterr()
+    assert "no path is named ['int4 Cuda']" in printed.err
+    assert "perplexity" not in printed.out
+    assert not start.out.exists()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA card")
+@pytest.mark.parametrize("folder", [torch.bfloat16], indirect=True)
+def test_a_run_on_the_card_scores_the_six_paths(start, folder):
+    from quantized_decode_kernels.paths import PATHS
+
+    record = start(paths=None, device="cuda")
+    assert record["triton_windows"] == metadata.version("triton-windows")
+    assert [s["path"] for s in record["scores"]] == list(PATHS)
+    tokens = torch.tensor([5, 6, 7, 8, 9], device="cuda")
+    for scored, path in zip(record["scores"], PATHS.values(), strict=True):
+        alone = perplexity.score(Decoder(folder, path), tokens, 4)
+        assert scored == {"path": scored["path"], "format": path.fmt, **alone}
 
 
 @pytest.mark.parametrize(
