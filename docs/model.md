@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step and the two limits that concern it were added on December 24, 2026, also before anything was timed. The prediction in that section replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -105,6 +105,22 @@ The prediction for a step is `F` plus its bytes over `B`. `F` enters once, becau
 A step reads 2,365,587,456 bytes less with `int4` than with `bf16`, and 1,609,334,784 bytes less with `int8`, at every batch size. The predicted saving of a format is this difference over `B`. The measured saving is the median step in 16 bits less the median step of the path at the same batch size. A step or a saving that is more than 25 percent away from its prediction is a miss, and the results page has to give a reason for it or state that it is not explained.
 
 Python launches the work of a step and the card runs it. A step that takes longer to launch than to run leaves the card waiting, and then fewer bytes cannot make it shorter. Each sample therefore holds two times, one when the last call of the step was launched and one when the card had finished. When the median of the first time alone is longer than the prediction, no kernel could have met the prediction. The record marks such a step and every saving that uses one.
+
+## Explaining a miss
+
+This section was written on December 24, 2026, after the calibration and before the time of any kernel had been read. A timing made on that day was set aside unread, because another program was using the card.
+
+A median more than 25 percent away from its prediction is a miss. `F` is the time of one particular short call, the addition to one number. A path may need longer than that for any call at all, and the calls on the matrix of 8 rows and 128 columns show how long. Let `C` be their median for the path. A miss is explained by the cost of a call when the timing lies within 25 percent of
+
+```
+C + bytes / B
+```
+
+For example, let a prediction of 20 microseconds hold 10 for `F`, and let the path take 30 for its smallest call. The time with its own call is then 40 microseconds. A timing of 35 is a miss that this explains, and a timing of 60 is not.
+
+The rule says where the time went and not that the bandwidth model holds. When `C` is much larger than `bytes / B`, the 25 percent are mostly a part of `C`, and the bytes could take several times as long as predicted without breaking the rule. In the example they may take up to 20 microseconds, twice the prediction. The table of the timings therefore shows `C` beside every row. It marks a miss explained by the cost of a call with `c` and one that is not explained with `n`.
+
+A decode step that the record marks is explained by its launches when its time lies within 25 percent of the median time of launching it. A saving is explained by launches when one of its two steps is. Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rule for the kernels.
 
 ## Limits
 
