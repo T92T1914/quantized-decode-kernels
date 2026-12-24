@@ -38,6 +38,28 @@ def test_the_score_is_the_loss_of_transformers(small_model, folder, size):
     assert result["perplexity"] == pytest.approx(math.exp(total / count), rel=1e-4)
 
 
+def test_the_logarithms_of_a_16_bit_model_are_taken_in_float32(monkeypatch):
+    class Sixteen:
+        """A decoder whose scores are in the type of the checkpoint."""
+
+        def __call__(self, tokens):
+            return tokens
+
+        def scores(self, hidden):
+            return torch.zeros(*hidden.shape, 5, dtype=torch.bfloat16)
+
+    seen, loss = [], perplexity.F.cross_entropy
+
+    def cross_entropy(logits, target, **kwargs):
+        seen.append(logits.dtype)
+        return loss(logits, target, **kwargs)
+
+    monkeypatch.setattr(perplexity.F, "cross_entropy", cross_entropy)
+    result = perplexity.score(Sixteen(), torch.tensor([0, 1, 2]), 8)
+    assert seen == [torch.float32]
+    assert result["perplexity"] == pytest.approx(5)
+
+
 def test_a_text_with_nothing_to_predict_is_refused(folder):
     with pytest.raises(ValueError, match="no token"):
         perplexity.score(Decoder(folder, Dense(), "cpu"), torch.tensor([1]), 8)
@@ -88,13 +110,22 @@ def test_a_run_reads_the_text_and_writes_its_perplexity(start, small_model):
 
 @pytest.mark.parametrize(
     "folder_name, file",
-    [("model", "tokenizer.json"), ("text", pins.TEXT_FILE)],
+    [("model", name) for name in [*pins.MODEL, *pins.TOKENIZER]] + [("text", pins.TEXT_FILE)],
 )
 def test_a_run_on_another_file_is_refused(start, folder_name, file):
     with open(getattr(start, folder_name) / file, "ab") as other:
         other.write(b" ")
     with pytest.raises(SystemExit, match=f"{file} is not the file"):
         start()
+    assert not start.out.exists()
+
+
+def test_a_run_from_a_changed_tree_is_refused(start):
+    def refuse():
+        raise SystemExit("the tree must be clean")
+
+    with pytest.raises(SystemExit, match="tree must be clean"):
+        start(changed=refuse)
     assert not start.out.exists()
 
 

@@ -25,4 +25,4 @@ The second command needs the CUDA card and the [built kernels](kernels.md#build)
 
 ## What the tests cover
 
-The tests in [`tests/test_perplexity.py`](../tests/test_perplexity.py) run on the CPU without a network. They use a random model with three layers, a tokenizer of 300 words and a text of five tokens. The score equals the loss that `transformers` 5.27.1 computes for each window. A file with another SHA-256 is refused, and a download that does not match leaves no file.
+The tests in [`tests/test_perplexity.py`](../tests/test_perplexity.py) run on the CPU without a network. They use a random model with three layers. On random sequences of 40, 41 and 45 tokens the score equals the loss that `transformers` 5.27.1 computes for each window. A run of the script reads a text of five tokens with a tokenizer of 300 words. The logarithms of 16 bit scores are taken in float32. A changed tree or a file with another SHA-256 is refused, and a download that does not match leaves no file.
