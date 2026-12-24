@@ -8,9 +8,14 @@ import pytest
 from conftest import load_script
 
 RESULTS = Path(__file__).resolve().parents[1] / "results"
+CALIBRATIONS = sorted(RESULTS.glob("bandwidth-*.json"))
 
 
-@pytest.mark.parametrize("file", sorted(RESULTS.glob("bandwidth-*.json")), ids=lambda f: f.name)
+def test_there_is_a_calibration_record():
+    assert CALIBRATIONS
+
+
+@pytest.mark.parametrize("file", CALIBRATIONS, ids=lambda f: f.name)
 def test_a_calibration_record_follows_from_its_samples(file, monkeypatch):
     script = load_script("measure_bandwidth", monkeypatch)
     record = json.loads(file.read_text(encoding="utf-8"))
