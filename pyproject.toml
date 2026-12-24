@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Weight only 4 bit and 8 bit decode kernels for one small transformer model."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["torch==2.14.1", "safetensors==0.8.0"]
+dependencies = ["torch==2.14.1", "safetensors==0.8.0", "tokenizers==0.23.3", "pyarrow==27.0.0"]
 
 [project.optional-dependencies]
 triton = ["triton-windows==3.8.0.post29; sys_platform == 'win32'"]
