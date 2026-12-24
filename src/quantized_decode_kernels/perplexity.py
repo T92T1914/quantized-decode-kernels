@@ -32,3 +32,14 @@ def score(decoder, tokens: torch.Tensor, length: int = WINDOW) -> dict:
         "negative_log_likelihood": total,
         "perplexity": math.exp(total / count),
     }
+
+
+def table(record: dict) -> str:
+    """The perplexity of every path of a record and its rise over 16 bits, as Markdown."""
+    baseline = next(s["perplexity"] for s in record["scores"] if s["format"] == "bf16")
+    lines = ["| Path | Weights | Perplexity | Rise over 16 bits |", "|---|---|---|---|"]
+    for s in record["scores"]:
+        percent = 100 * (s["perplexity"] / baseline - 1)
+        rise = "" if s["format"] == "bf16" else f"{percent:.2f} percent"
+        lines.append(f"| `{s['path']}` | `{s['format']}` | {s['perplexity']:.4f} | {rise} |")
+    return "\n".join(lines)

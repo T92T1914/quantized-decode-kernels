@@ -1,6 +1,21 @@
 # Perplexity
 
-Perplexity is the quality that this project sets beside each speed. It is the exponential of the mean negative natural logarithm of the probability that the model gives to each next token of the [evaluation text](choices.md#evaluation-text). A lower value means that the model predicts the text better. The script scores the model with each of the six paths of [model.md](model.md#timing-the-kernels) in its linear layers. No value has been recorded.
+Perplexity is the quality that this project sets beside each speed. It is the exponential of the mean negative natural logarithm of the probability that the model gives to each next token of the [evaluation text](choices.md#evaluation-text). A lower value means that the model predicts the text better. The script scores the model with each of the six paths of [model.md](model.md#timing-the-kernels) in its linear layers.
+
+## Result
+
+One run on December 24, 2026 scored 301,653 of the 301,948 tokens of the text with each path. The record is [perplexity-20261224.json](../results/perplexity-20261224.json).
+
+| Path | Weights | Perplexity | Rise over 16 bits |
+|---|---|---|---|
+| `int4 CUDA` | `int4` | 11.3350 | 24.47 percent |
+| `int4 Triton` | `int4` | 11.3354 | 24.48 percent |
+| `int4 torch` | `int4` | 11.3347 | 24.47 percent |
+| `int8 CUDA` | `int8` | 9.1263 | 0.22 percent |
+| `int8 Triton` | `int8` | 9.1268 | 0.22 percent |
+| `bf16 matmul` | `bf16` | 9.1064 |  |
+
+The 8 bit weights raise the perplexity by 0.2 percent and the 4 bit weights by 24.5 percent. Paths that read the same format differ by less than 0.01 percent, so the rise comes from the stored weights and not from a kernel. Both figures belong to the two formats of [choices.md](choices.md) with plain rounding to the nearest step. They say nothing about methods that choose the integers in another way, such as GPTQ.
 
 ## What is scored
 
