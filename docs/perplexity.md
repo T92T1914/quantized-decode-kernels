@@ -1,6 +1,6 @@
 # Perplexity
 
-Perplexity is the quality that this project sets beside each speed. It is the exponential of the mean negative natural logarithm of the probability that the model gives to each next token of the [evaluation text](choices.md#evaluation-text). A lower value means that the model predicts the text better. The script measures the 16 bit model. No value has been recorded.
+Perplexity is the quality that this project sets beside each speed. It is the exponential of the mean negative natural logarithm of the probability that the model gives to each next token of the [evaluation text](choices.md#evaluation-text). A lower value means that the model predicts the text better. The script scores the model with each of the six paths of [model.md](model.md#timing-the-kernels) in its linear layers. No value has been recorded.
 
 ## What is scored
 
@@ -8,7 +8,11 @@ The rows of the `text` column of the test split are joined as they are, in order
 
 The sequence is cut into consecutive windows of 1,024 tokens. The last window may be shorter. Each window is read on its own, so a token is predicted from the tokens before it in the same window. The first token of a window has none and is not scored. A last window of one token is left out.
 
-The layers run in the 16 bits of the checkpoint, the output layer included. The logarithms of the probabilities are taken in float32.
+The 168 replaced layers run on the path that is scored. Everything else runs in the 16 bits of the checkpoint, the output layer included. The logarithms of the probabilities are taken in float32.
+
+The positions of a window pass a kernel as one batch of up to 1,023 vectors. The [timed decode step](model.md#timing-a-decode-step) passes 1 to 16.
+
+The two 8 bit paths read the same stored weights, and so do `int4 CUDA` and `int4 Triton`. Their scores can differ only by the rounding inside the kernels. `int4 torch` reads the same integers and scales. Its kernel expects the value of the integer 8 in place of the offset, and that value is rounded to `bfloat16` once more.
 
 The value depends on the length of the window, on the joining of the rows and on the text. It is meant for comparing the paths of this project with each other. A perplexity published elsewhere for the same split may follow other rules.
 
@@ -21,8 +25,8 @@ python scripts/fetch_sources.py <model folder> <text folder>
 python scripts/measure_perplexity.py <model folder> <text folder> <results file>
 ```
 
-The second command needs the CUDA card and the [built kernels](kernels.md#build), because it takes the 16 bit path from the list that also holds the kernels. It refuses a tree with uncommitted changes, a model or a text that is not the pinned one and a results file that already exists. The results file names the commit, the versions of torch and CUDA, the SHA-256 of each input file and the state of the card before the run.
+The second command scores the six paths one after the other. `--path "int4 CUDA"` limits it to that path and can be given more than once. It needs the CUDA card and the [built kernels](kernels.md#build), also for the 16 bit path alone. It refuses a tree with uncommitted changes, a model or a text that is not the pinned one and a results file that already exists. The results file names the commit, the versions of torch, CUDA and `triton-windows`, the SHA-256 of each input file and the state of the card before the run. For each path it gives the name, the weight format, the number of scored tokens, the sum of the negative logarithms and the perplexity.
 
 ## What the tests cover
 
-The tests in [`tests/test_perplexity.py`](../tests/test_perplexity.py) run on the CPU without a network. They use a random model with three layers. On random sequences of 40, 41 and 45 tokens the score equals the loss that `transformers` 5.27.1 computes for each window. A run of the script reads a text of five tokens with a tokenizer of 300 words. The logarithms of 16 bit scores are taken in float32. A changed tree or a file with another SHA-256 is refused, and a download that does not match leaves no file.
+The tests in [`tests/test_perplexity.py`](../tests/test_perplexity.py) need no network, and all but one run on the CPU. They use a random model with three layers. On random sequences of 40, 41 and 45 tokens the score equals the loss that `transformers` 5.27.1 computes for each window. A run of the script reads a text of five tokens with a tokenizer of 300 words and scores it on stand ins for three of the paths. One keeps the weights as they are, and two compute the float32 product with the stored weights of the 8 bit and the 4 bit format. Each score equals the loss of `transformers` with the same weights in the replaced layers. The logarithms of 16 bit scores are taken in float32. A changed tree or a file with another SHA-256 is refused, and a download that does not match leaves no file. The test that needs the card runs the script on the six real paths and compares each score with a separate run of the same path.
