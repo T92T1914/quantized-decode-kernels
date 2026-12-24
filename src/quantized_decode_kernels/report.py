@@ -1,4 +1,4 @@
-"""Sets the kernel timings of a record beside their predictions, by the rules of docs/model.md."""
+"""Sets the timings of a record beside their predictions, by the rules of docs/model.md."""
 
 from statistics import median
 
@@ -6,8 +6,10 @@ from .cost import BATCHES
 
 MISS = 0.25
 CALL = "cost of a call"
+LAUNCHES = "launches"
 UNEXPLAINED = "not explained"
-MARKS = {None: "", CALL: " c", UNEXPLAINED: " n"}
+MARKS = {None: "", CALL: " c", LAUNCHES: " l", UNEXPLAINED: " n"}
+OTHER_CALIBRATION = "the predictions of the record are not those of this calibration"
 
 
 def is_miss(measured: float, predicted: float) -> bool:
@@ -28,7 +30,7 @@ def kernel_timings(record: dict, calibration: dict) -> list[dict]:
     for t in record["timings"]:
         measured, predicted = median(t["seconds"]), t["predicted_seconds"]
         if predicted != predictions[tuple(t[key] for key in case)]:
-            raise ValueError("the predictions of the record are not those of this calibration")
+            raise ValueError(OTHER_CALIBRATION)
         own_call = call[t["path"]]
         reason = None
         if is_miss(measured, predicted):
@@ -59,3 +61,94 @@ def kernel_table(rows: list[dict]) -> str:
         timings = " | ".join(cells[batch] for batch in BATCHES)
         lines.append(f"| `{path}` | {height} by {width} | {1e6 * call:.1f} | {timings} |")
     return "\n".join(lines)
+
+
+def step_timings(record: dict, calibration: dict) -> list[dict]:
+    """Each decode step with its medians, its prediction and, for a miss, the reason.
+
+    A step waited for its launches if they alone took longer than its prediction and it ended
+    within 25 percent of the time they took.
+    """
+    predictions = {(p["format"], p["batch"]): p["seconds"] for p in calibration["predicted_steps"]}
+    rows = []
+    for t in record["timings"]:
+        measured, launched = median(t["seconds"]), median(t["launched_seconds"])
+        predicted = t["predicted_seconds"]
+        if predicted != predictions[t["format"], t["batch"]]:
+            raise ValueError(OTHER_CALIBRATION)
+        waited = launched > predicted and not is_miss(measured, launched)
+        reason = None
+        if is_miss(measured, predicted):
+            reason = LAUNCHES if waited else UNEXPLAINED
+        rows.append(
+            {
+                **{key: t[key] for key in ("path", "format", "batch")},
+                "measured": measured,
+                "predicted": predicted,
+                "launched": launched,
+                "waited_for_launches": waited,
+                "reason": reason,
+            }
+        )
+    return rows
+
+
+def step_savings(steps: list[dict], calibration: dict) -> list[dict]:
+    """The 16 bit step less the step of each other path, beside the predicted difference.
+
+    Waiting for launches makes a step longer. It can explain a small saving only in the step with
+    fewer bytes, and a large one only in the 16 bit step.
+    """
+    expected = {
+        (p["format"], p["batch"]): p["saved_seconds"] for p in calibration["predicted_steps"]
+    }
+    baseline = {s["batch"]: s for s in steps if s["format"] == "bf16"}
+    rows = []
+    for s in steps:
+        if s["format"] == "bf16":
+            continue
+        other = baseline[s["batch"]]
+        saved, predicted = other["measured"] - s["measured"], expected[s["format"], s["batch"]]
+        reason = None
+        if is_miss(saved, predicted):
+            longer = s if saved < predicted else other
+            reason = LAUNCHES if longer["waited_for_launches"] else UNEXPLAINED
+        rows.append(
+            {
+                **{key: s[key] for key in ("path", "format", "batch")},
+                "measured": saved,
+                "predicted": predicted,
+                "reason": reason,
+            }
+        )
+    return rows
+
+
+def _by_batch(rows: list[dict], cell) -> str:
+    """One line for each path and one column for each batch size, as Markdown."""
+    head = ["Path", *(f"Batch {b}" for b in BATCHES)]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    cells = {(r["path"], r["batch"]): cell(r) for r in rows}
+    for path in dict.fromkeys(r["path"] for r in rows):
+        lines.append(f"| `{path}` | " + " | ".join(cells[path, b] for b in BATCHES) + " |")
+    return "\n".join(lines)
+
+
+def step_table(rows: list[dict]) -> str:
+    """Milliseconds and the ratio to the prediction, for steps or savings. A miss has its mark."""
+
+    def cell(r):
+        ratio = r["measured"] / r["predicted"]
+        return f"{1e3 * r['measured']:.2f} ({ratio:.2f}{MARKS[r['reason']]})"
+
+    return _by_batch(rows, cell)
+
+
+def launch_table(steps: list[dict]) -> str:
+    """Milliseconds until the last call of a step was launched."""
+    return _by_batch(steps, lambda r: f"{1e3 * r['launched']:.2f}")
+
+
+def tokens_table(steps: list[dict]) -> str:
+    """Tokens per second over all rows of the batch."""
+    return _by_batch(steps, lambda r: f"{r['batch'] / r['measured']:,.0f}")
