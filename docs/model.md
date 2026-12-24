@@ -24,7 +24,7 @@ The model assumes that a call reads each weight from device memory once for the 
 
 ## Predicted bytes
 
-The rows by columns shapes are the three in [choices.md](choices.md). The seconds for a row follow from its bytes, `B` and `F`, and are written by a script into the calibration record before any kernel is timed.
+The rows by columns shapes are the three in [choices.md](choices.md). The seconds for a row follow from its bytes, `B` and `F`, and are written by a script into the calibration record before any kernel is timed. The record of December 24, 2026 is [bandwidth-20261224.json](../results/bandwidth-20261224.json).
 
 | Format | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
 |---|---|---|---|---|---|---|
@@ -48,6 +48,8 @@ One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of
 2. Launch floor: add 1 to a tensor of one element, then wait for the card, with the same warmup and sample counts. `F` is the median.
 3. Write the predicted seconds of every case on this page, for single calls and for decode steps.
 4. Record every sample, the driver, CUDA, torch and `triton-windows` versions, the Windows version and the card's load before the run and after the script has freed its buffers. The script does not refuse a busy card, so the load is part of the record.
+
+A test computes `B`, `F` and every prediction again from the samples in the record and compares them with the values it holds.
 
 A kernel is later timed the same way, one call followed by a wait for the card, so that `F` covers the same overhead in both.
 
