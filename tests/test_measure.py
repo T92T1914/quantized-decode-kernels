@@ -40,6 +40,17 @@ def test_a_run_creates_the_folder_and_writes_the_record(monkeypatch, tmp_path):
     assert record["launch_floor_seconds"] == 1.0
 
 
+def test_the_record_holds_the_predictions_of_both_timing_scripts(monkeypatch, tmp_path):
+    out = tmp_path / "bandwidth.json"
+    script = load(monkeypatch, out)
+    fake_samples(monkeypatch, script)
+    script.main()
+    record = json.loads(out.read_text(encoding="utf-8"))
+    measured = record["bandwidth_bytes_per_second"], record["launch_floor_seconds"]
+    assert record["predicted"] == script.predictions(*measured)
+    assert record["predicted_steps"] == script.step_predictions(*measured)
+
+
 def test_a_failed_run_leaves_no_file(monkeypatch, tmp_path):
     out = tmp_path / "bandwidth.json"
     script = load(monkeypatch, out)

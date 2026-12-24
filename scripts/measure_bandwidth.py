@@ -59,6 +59,22 @@ def predictions(bandwidth, floor):
     ]
 
 
+def step_predictions(bandwidth, floor):
+    """Seconds for every decode step of docs/model.md, and those saved against 16 bit weights."""
+    baseline = {batch: cost.whole_step_bytes("bf16", batch) for batch in cost.BATCHES}
+    return [
+        {
+            "format": fmt,
+            "batch": batch,
+            "seconds": cost.predict_seconds(moved, bandwidth, floor),
+            "saved_seconds": (baseline[batch] - moved) / bandwidth,
+        }
+        for fmt in cost.FORMATS
+        for batch in cost.BATCHES
+        for moved in [cost.whole_step_bytes(fmt, batch)]
+    ]
+
+
 def command(*args):
     done = subprocess.run(args, capture_output=True, text=True, check=True, cwd=ROOT)
     return done.stdout.strip()
@@ -93,6 +109,7 @@ def main():
         record["bandwidth_bytes_per_second"] = bandwidth
         record["launch_floor_seconds"] = launch
         record["predicted"] = predictions(bandwidth, launch)
+        record["predicted_steps"] = step_predictions(bandwidth, launch)
         record["torch"] = torch.__version__
         record["cuda"] = torch.version.cuda
         record["triton_windows"] = metadata.version("triton-windows")

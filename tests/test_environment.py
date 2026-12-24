@@ -42,3 +42,11 @@ def test_lock_pins_the_declared_cuda_compiler():
 
 def test_installed_torch_is_the_declared_version():
     assert torch.__version__.split("+")[0] == declared(project()["dependencies"][0])
+
+
+def test_lock_pins_the_declared_model_packages():
+    dependencies, extras = project()["dependencies"], project()["optional-dependencies"]
+    both = ("safetensors", "transformers")
+    named = [r for r in dependencies + extras["test"] if r.startswith(both)]
+    assert dict(r.split("==") for r in named).items() <= locked().items()
+    assert len(named) == 2

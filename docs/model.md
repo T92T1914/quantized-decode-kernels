@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step and the two limits that concern it were added on December 24, 2026, also before anything was timed. The prediction in that section replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -38,7 +38,7 @@ The rows by columns shapes are the three in [choices.md](choices.md). The second
 | `bf16` | 8192 by 2048 | 33,574,912 | 33,595,392 | 33,636,352 | 33,718,272 | 33,882,112 |
 | `bf16` | 2048 by 8192 | 33,574,912 | 33,595,392 | 33,636,352 | 33,718,272 | 33,882,112 |
 
-One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of 2048 by 8192 in each of 24 decoder layers. The prediction for a step is 168 times `F` plus the sum of the bytes over `B`. At batch 1 the bytes are 857,899,008 for `int4`, 1,614,151,680 for `int8` and 3,223,486,464 for `bf16`. These cover the seven replaced layers only, not attention, normalization or the output layer.
+One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of 2048 by 8192 in each of 24 decoder layers. If each of these 168 calls waited for the card, they would take 168 times `F` plus the sum of the bytes over `B`. At batch 1 the bytes are 857,899,008 for `int4`, 1,614,151,680 for `int8` and 3,223,486,464 for `bf16`. These cover the seven replaced layers only. The prediction for a whole step is under [Timing a decode step](#timing-a-decode-step).
 
 ## Calibration protocol
 
@@ -46,7 +46,8 @@ One decode step runs four layers of 2048 by 2048, two of 8192 by 2048 and one of
 
 1. Bandwidth: copy 1 GiB of `bfloat16` from one device tensor to another, then wait for the card. After 10 warmup copies, take 50 samples. `B` is 2 GiB, the bytes read and written, divided by the median less `F`, so that the launch is not counted twice.
 2. Launch floor: add 1 to a tensor of one element, then wait for the card, with the same warmup and sample counts. `F` is the median.
-3. Record every sample, the driver, CUDA, torch and `triton-windows` versions, the Windows version and the card's load before the run and after the script has freed its buffers. The script does not refuse a busy card, so the load is part of the record.
+3. Write the predicted seconds of every case on this page, for single calls and for decode steps.
+4. Record every sample, the driver, CUDA, torch and `triton-windows` versions, the Windows version and the card's load before the run and after the script has freed its buffers. The script does not refuse a busy card, so the load is part of the record.
 
 A kernel is later timed the same way, one call followed by a wait for the card, so that `F` covers the same overhead in both.
 
@@ -85,10 +86,32 @@ Before the first timing of a shape, each path is called once for every batch siz
 
 Each path is also timed on a matrix of 8 rows and 128 columns. Such a call moves less than 3 kB and reads one copy of the weights again and again, probably from the cache. Its time shows what one call of that path costs. It is recorded to help explain a miss and does not enter a prediction.
 
+## Timing a decode step
+
+`scripts/time_decode.py` runs the chosen model with each of the six paths in its 168 replaced layers. The code that runs the model is described in [decoder.md](decoder.md). The script copies every prediction from the committed calibration record, where they are written before any kernel is timed. It refuses a record without them, and it refuses a model whose files do not have the SHA-256 of the revision in [choices.md](choices.md).
+
+For a batch of `b`, the model first reads `b` prompts of 128 random tokens in one pass. It then decodes one token at a time for all `b` rows, always the token with the highest score. The first 10 steps are not timed and the next 50 are the samples. Tokens per second are `b` divided by the median sample. The time of the prompt is not part of it. Before the first result of a path counts, every batch size has run once in full, because Triton compiles its kernels in those steps and the card may lower its clocks meanwhile.
+
+The prediction for a step is `F` plus its bytes over `B`. `F` enters once, because only the last call of a step is followed by a wait. The bytes are those of the replaced layers, 201,326,592 bytes of the output layer and 196,608 bytes for each token in the cache and each row of the batch. The table counts 163 tokens in the cache, as many as at the middle sample. The other operations read and write about 50 vectors of 2,048 numbers for each row in each layer. That is 5 MB for each row and at most 5 percent of a step, and it is not counted.
+
+| Format | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|
+| `int4` | 1,091,272,704 | 1,125,580,800 | 1,194,196,992 | 1,331,429,376 | 1,605,894,144 |
+| `int8` | 1,847,525,376 | 1,881,833,472 | 1,950,449,664 | 2,087,682,048 | 2,362,146,816 |
+| `bf16` | 3,456,860,160 | 3,491,168,256 | 3,559,784,448 | 3,697,016,832 | 3,971,481,600 |
+
+A step reads 2,365,587,456 bytes less with `int4` than with `bf16`, and 1,609,334,784 bytes less with `int8`, at every batch size. The predicted saving of a format is this difference over `B`. The measured saving is the median step in 16 bits less the median step of the path at the same batch size. A step or a saving that is more than 25 percent away from its prediction is a miss, and the results page has to give a reason for it or state that it is not explained.
+
+Python launches the work of a step and the card runs it. A step that takes longer to launch than to run leaves the card waiting, and then fewer bytes cannot make it shorter. Each sample therefore holds two times, one when the last call of the step was launched and one when the card had finished. When the median of the first time alone is longer than the prediction, no kernel could have met the prediction. The record marks such a step and every saving that uses one.
+
 ## Limits
 
 A timing reads the same activations and may write its result to the same place in every call, so both are likely to be in the cache. In a decode step the activations are likely to be there too, because the layer before has just written them. The model counts activations and results at the bandwidth of device memory. They are at most 5.6 percent of the bytes of a call, for `int4` at 2048 by 2048 and batch 16.
 
 How the card replaces cached data is not known, so a part of the weights, less than a quarter, may still be read from the cache.
+
+The prediction of a step assumes that the card never waits between two kernels. One microsecond of waiting for each of the 580 launches would add 0.58 ms.
+
+The decode step is timed with 138 to 187 tokens in the cache. Attention reads more with every token, so a step later in a longer text takes more time.
 
 A copy reads and writes in equal parts, while a matrix product mostly reads. The measured `B` is for one card under Windows with other processes able to use it.
