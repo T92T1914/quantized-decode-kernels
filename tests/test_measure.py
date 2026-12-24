@@ -3,6 +3,7 @@
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -55,3 +56,18 @@ def test_an_existing_file_is_kept(monkeypatch, tmp_path):
     with pytest.raises(FileExistsError):
         script.main()
     assert out.read_text(encoding="utf-8") == "earlier run"
+
+
+def test_a_sample_is_one_operation_and_the_wait_for_the_card(monkeypatch, tmp_path):
+    script = load(monkeypatch, tmp_path / "unused.json")
+    events = []
+
+    def clock():
+        events.append("clock")
+        return float(len(events))
+
+    script.torch.cuda.synchronize.side_effect = lambda: events.append("wait")
+    monkeypatch.setattr(script, "time", SimpleNamespace(perf_counter=clock))
+    samples = script.timed(lambda: events.append("run"))
+    assert events == ["run"] * 10 + ["wait"] + ["clock", "run", "wait", "clock"] * 50
+    assert samples == [3.0] * 50

@@ -29,11 +29,19 @@ def main():
     from setuptools import setup
     from torch.utils.cpp_extension import BuildExtension, CUDAExtension
 
+    sys.path.insert(0, str(ROOT / "src"))
+    from quantized_decode_kernels.sources import sources_hash
+
     os.chdir(ROOT)
     setup(
         name="quantized-decode-kernels",
         ext_modules=[
-            CUDAExtension("quantized_decode_kernels._cuda", ["csrc/kernels.cu", "csrc/ops.cpp"])
+            CUDAExtension(
+                "quantized_decode_kernels._cuda",
+                ["csrc/kernels.cu", "csrc/ops.cpp"],
+                # A macro that starts with a letter needs no quotes on any command line.
+                define_macros=[("QDK_SOURCES_HASH", "h" + sources_hash())],
+            )
         ],
         cmdclass={"build_ext": BuildExtension.with_options(no_python_abi_suffix=True)},
         script_args=["build_ext", "--build-temp", "build/cuda", "--build-lib", "src"],

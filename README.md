@@ -12,7 +12,7 @@ As of December 23, 2026, the repository holds the [choice of model, text and for
 | 2 | Write the bandwidth model, measure the card's copy bandwidth and commit every prediction | Model and protocol written. Bandwidth not measured |
 | 3 | Write the CUDA kernels, register them as PyTorch custom operators and test them | Done |
 | 4 | Write the Triton kernels and run the same tests | Done |
-| 5 | Time the kernels and the model, and give a reason for every miss over 25 percent or state that it is not explained | Not started |
+| 5 | Time the kernels and the model, and give a reason for every miss over 25 percent or state that it is not explained | Script for the kernels written. Nothing timed |
 | 6 | Publish the results page with a figure of predicted against measured time | Not started |
 
 ## Tests

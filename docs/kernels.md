@@ -60,7 +60,7 @@ python scripts/build_cuda.py
 python -m pytest -q
 ```
 
-The library is built for the RTX 4090. `TORCH_CUDA_ARCH_LIST` selects another card. The build has run on Windows only. Triton compiles its kernels on their first call.
+The library carries a hash of the files in `csrc`, and importing `cuda_kernels` fails when they have changed since the build. The library is built for the RTX 4090. `TORCH_CUDA_ARCH_LIST` selects another card. The build has run on Windows only. Triton compiles its kernels on their first call.
 
 ## What the tests cover
 
