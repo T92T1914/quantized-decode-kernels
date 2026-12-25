@@ -130,11 +130,11 @@ Every other miss is listed as not explained, unless a [further measurement](#spl
 
 This section was written on December 25, 2026, after the times of December 24 had been read and before the run it describes. The record of December 24 leaves 38 kernel timings without a reason. [`scripts/time_parts.py`](../scripts/time_parts.py) takes a call apart to find one. It measures three things for each of the six paths.
 
-1. The cost of a call. On December 24 the smallest call of `int4 Triton` still took about 165 microseconds after a second of calls and then fell to about 75. The smallest call is therefore timed in windows of 200 calls for at least 5 seconds, and on until the medians of the last ten windows lie within 10 percent of each other, for at most 30 seconds. The last window counts, and the record keeps the median of every window. Every sample holds the time at which the call was launched and the time at which the card had finished. The call on 2048 by 2048 at batch 1 is timed in the same way.
+1. The cost of a call. On December 24 the smallest call of `int4 Triton` still took about 165 microseconds after a second of calls and then fell to about 75. The smallest call is therefore timed in windows of 200 calls for at least 5 seconds, and on until the medians of the last ten windows lie within 10 percent of each other, for at most 30 seconds. A call that stays slow for longer than the 5 seconds could still pass as settled. The last window counts, and the record keeps the median of every window. Every sample holds the time at which the call was launched and the time at which the card had finished. The call on 2048 by 2048 at batch 1 is timed in the same way.
 2. The work on the card. Two CUDA events enclose 20 calls, and their difference divided by 20 is one sample. The card records the time of an event when it reaches it, on its own clock and with a resolution of about 0.5 microseconds ([CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#using-cuda-gpu-timers)). The card first copies 4 GiB, and all 20 calls are launched while it does. A sample is thrown away if the card reached the first event before the last call was launched, and the next copy is longer. No sample therefore contains a wait for a launch. Windows may hand the launches to the card in several portions, and a pause between two portions would count as work. Each of the 90 cases has 20 samples. The work of a call is the median less the median of the smallest call, measured in the same way.
 3. The same work with one copy of the weights, which stays in the L2 cache. The largest copy has 33.6 MB and the cache 75.5 MB. If a call takes as long with cached weights as with weights in device memory, the bandwidth of device memory is not what limits it.
 
-The whole call on 2048 by 2048 at batch 1 checks the parts. The results page sets it beside the sum of the cost of a call and the work on the card.
+The whole call on 2048 by 2048 at batch 1 checks the parts. The results page has to set it beside the sum of the cost of a call and the work on the card.
 
 ### Reads inside a multiprocessor
 
@@ -177,9 +177,9 @@ Let `C` be the median of the last window of the smallest call and `W` the work o
 C + max(W, bytes / B)
 ```
 
-A miss of December 24 that lies more than 25 percent away from this is not explained. One that lies within 25 percent of it keeps the mark `c` if the rule of the section above explains it with this `C`, because the work on the card then adds nothing. The others are explained by work on the card and have the mark `w`. A path whose smallest call did not settle within 30 seconds has no `C`, and its misses are not explained.
+A miss of December 24 that lies more than 25 percent away from this is not explained. One that lies within 25 percent of it keeps the mark `c` if the rule of the section above explains it with this `C`, because the timing then fits without the work on the card. That mark does not say that the work was short. The others are explained by work on the card and have the mark `w`. A path whose smallest call did not settle within 30 seconds has no `C`, and its misses are not explained.
 
-`C` and `W` come from a later run than the timings they explain, and the results page says so. As with the mark `c`, a `C` much larger than `W` leaves most of the 25 percent to `C`, and `W` could then be wrong by much more.
+`C` and `W` come from a later run than the timings they explain, and the results page has to say so. As with the mark `c`, a `C` much larger than `W` leaves most of the 25 percent to `C`, and `W` could then be wrong by much more.
 
 The mark `w` says that the card was busy for that long without reading weights from device memory. What it was busy with is a second question, which the counted reads may answer. They are not counted for `int4 torch` and `bf16 matmul`, whose code belongs to other projects.
 
