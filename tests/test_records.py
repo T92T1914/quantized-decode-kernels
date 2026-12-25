@@ -10,7 +10,18 @@ import pytest
 from conftest import load_script
 
 from quantized_decode_kernels import perplexity
-from quantized_decode_kernels.report import CALL, UNEXPLAINED, kernel_table, kernel_timings
+from quantized_decode_kernels.report import (
+    CALL,
+    LAUNCHES,
+    UNEXPLAINED,
+    kernel_table,
+    kernel_timings,
+    launch_table,
+    step_savings,
+    step_table,
+    step_timings,
+    tokens_table,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
@@ -53,3 +64,21 @@ def test_the_results_page_holds_the_recorded_kernel_times():
     counts = f"Of the {len(rows)} timings, {reasons[None]} lie within 25 percent of the prediction"
     counts += f", {reasons[CALL]} are misses explained by the cost of a call"
     assert f"{counts} and {reasons[UNEXPLAINED]} are misses that are not explained." in page
+
+
+def test_the_results_page_holds_the_recorded_decode_steps():
+    record = json.loads((RESULTS / "decode-20261224.json").read_text(encoding="utf-8"))
+    calibration = json.loads((RESULTS / record["calibration"]).read_text(encoding="utf-8"))
+    steps = step_timings(record, calibration)
+    savings = step_savings(steps, calibration)
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    for table in (tokens_table(steps), step_table(steps), launch_table(steps), step_table(savings)):
+        assert table in page
+    reasons = Counter(row["reason"] for row in steps)
+    assert reasons[None] == 0
+    counts = f"{reasons[LAUNCHES]} explained by launches and {reasons[UNEXPLAINED]} not explained"
+    assert f"All {len(steps)} steps are misses, {counts}." in page
+    reasons = Counter(row["reason"] for row in savings)
+    counts = f"{reasons[None]} lie within 25 percent of the prediction, {reasons[LAUNCHES]} are"
+    counts += f" misses explained by launches and {reasons[UNEXPLAINED]} are misses that are not"
+    assert f"Of the {len(savings)} savings, {counts} explained." in page
