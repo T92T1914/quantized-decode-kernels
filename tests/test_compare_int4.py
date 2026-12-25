@@ -2,6 +2,7 @@
 
 import json
 import sys
+from functools import partial
 from importlib import metadata
 
 import pytest
@@ -106,9 +107,18 @@ def weights_of(model):
 @pytest.mark.parametrize("name", ["int4 torchao", "int4 torchao HQQ"])
 @pytest.mark.parametrize("folder", [torch.bfloat16], indirect=True)
 @needs_card
-def test_torchao_fills_the_format_in_the_replaced_layers_only(script, folder, name):
-    workflows = pytest.importorskip("torchao.quantization.quantize_.workflows")
-    kind = workflows.Int4TilePackedTo4dTensor
+def test_torchao_fills_the_format_in_the_replaced_layers_only(script, folder, name, monkeypatch):
+    module = pytest.importorskip(
+        "torchao.quantization.quantize_.workflows.int4.int4_tile_packed_to_4d_tensor"
+    )
+    kind = module.Int4TilePackedTo4dTensor
+    # On a CUDA card torchao runs the solver of HQQ in float16, which gives about 5 percent of the
+    # groups another offset. The solver here uses float32, so torchao gets that type as well.
+    from torchao.quantization import quant_primitives as primitives
+
+    solver = partial(primitives.optimize_weights_proximal_legacy, dtype=torch.float32)
+    choose = partial(primitives._choose_qparams_and_quantize_affine_hqq, optimize_weights=solver)
+    monkeypatch.setattr(module, "_choose_qparams_and_quantize_affine_hqq", choose)
 
     given = dict(weights_of(script.OfTransformers(folder, "cuda").model))
     model = script.load(folder, script.COMPARED[name], "cuda").model
