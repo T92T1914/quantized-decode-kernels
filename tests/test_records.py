@@ -58,6 +58,10 @@ def test_the_document_holds_the_recorded_perplexities():
     page = (ROOT / "docs" / "perplexity.md").read_text(encoding="utf-8")
     assert perplexity.table(recorded) in page
     assert perplexity.comparison_table(recorded, earlier, compared) in page
+    # Both rules stand beside one score in 16 bits, so the two runs have to agree on it.
+    other = [{**s, "perplexity": 9.0} for s in earlier["scores"]]
+    with pytest.raises(ValueError, match="differ in 16 bits"):
+        perplexity.comparison_table(recorded, {"scores": other}, compared)
 
 
 def test_the_results_page_holds_the_recorded_kernel_times():

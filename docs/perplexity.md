@@ -15,7 +15,7 @@ One run on December 25, 2026 scored 301,653 of the 301,948 tokens of the text wi
 | `int8 Triton` | `int8` | 9.1268 | 0.22 percent |
 | `bf16 matmul` | `bf16` | 9.1064 |  |
 
-The 8 bit weights raise the perplexity by 0.2 percent and the 4 bit weights by 17.6 percent. Paths that read the same format through different kernels differ by at most 0.03 percent, so the choice of the kernel has almost no part in the rise. What the paths of a format share is the quantizer and the stored weights. With the earlier rule for the offset of a group the 4 bit weights raised it by 24.5 percent. The [next section](#the-rise-in-4-bits) sets both rules beside other ways to fill the same storage. The rise in 8 bits has not been compared with another implementation. The formats of [choices.md](choices.md) round each weight to the nearest step, and the figures say nothing about methods that choose the integers with more information about the model, such as GPTQ.
+The 8 bit weights raise the perplexity by 0.2 percent and the 4 bit weights by 17.6 percent. Paths that read the same format through different kernels differ by less than 0.04 percent, so the choice of the kernel has almost no part in the rise. What the paths of a format share is the quantizer and the stored weights. With the earlier rule for the offset of a group the 4 bit weights raised it by 24.5 percent. The [next section](#the-rise-in-4-bits) sets both rules beside other ways to fill the same storage. The rise in 8 bits has not been compared with another implementation. The formats of [choices.md](choices.md) round each weight to the nearest step, and the figures say nothing about methods that choose the integers with more information about the model, such as GPTQ.
 
 ## The rise in 4 bits
 

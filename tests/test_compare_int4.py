@@ -78,7 +78,8 @@ def test_the_model_of_transformers_scores_like_the_decoder(script, folder, text)
 
 def test_the_solver_of_torchao_finds_the_same_offsets_in_float32():
     primitives = pytest.importorskip("torchao.quantization.quant_primitives")
-    dense = torch.randn(64, 8 * GROUP, generator=torch.Generator().manual_seed(4)) / 8
+    # The steps are large enough for errors that the solver leaves out in part.
+    dense = torch.randn(64, 8 * GROUP, generator=torch.Generator().manual_seed(4))
     dense = dense.to(torch.bfloat16).float()
     # On the CPU it computes in float32. It returns the value of the integer 8.
     _, step, middle, _ = primitives._choose_qparams_and_quantize_affine_hqq(

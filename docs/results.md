@@ -53,7 +53,7 @@ The four misses of `int4 Triton` that the rule marks with `c` should not be read
 
 At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
 
-The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 17.6 percent and the 8 bit weights by 0.2 percent. The scores are from December 25, after the [offset of the 4 bit format](choices.md#the-offset) had changed. The timed calls read weights with the earlier offset, in the same number of bytes and through the same code.
+The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 17.6 percent and the 8 bit weights by 0.2 percent. The scores are from December 25, after the [offset of the 4 bit format](choices.md#the-offset) had changed. The timed calls and decode steps read weights with the earlier offset, in the same number of bytes and through the same code.
 
 ## Time of one decode step
 
