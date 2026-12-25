@@ -1,6 +1,6 @@
 # Kernels
 
-Four kernels multiply a batch of `bfloat16` vectors by a quantized matrix. Each of the two weight formats in [choices.md](choices.md) has one kernel in CUDA and one in Triton. [`csrc/kernels.cu`](../csrc/kernels.cu) holds the CUDA kernels, and [`csrc/ops.cpp`](../csrc/ops.cpp) registers them as PyTorch operators. [`triton_kernels.py`](../src/quantized_decode_kernels/triton_kernels.py) holds the Triton kernels and registers them with `torch.library.triton_op`. No kernel time has been recorded.
+Four kernels multiply a batch of `bfloat16` vectors by a quantized matrix. Each of the two weight formats in [choices.md](choices.md) has one kernel in CUDA and one in Triton. [`csrc/kernels.cu`](../csrc/kernels.cu) holds the CUDA kernels, and [`csrc/ops.cpp`](../csrc/ops.cpp) registers them as PyTorch operators. [`triton_kernels.py`](../src/quantized_decode_kernels/triton_kernels.py) holds the Triton kernels and registers them with `torch.library.triton_op`. [results.md](results.md) holds the time of a call of each.
 
 | Operator in `torch.ops.quantized_decode_kernels` | Arguments after `x` | Input size |
 |---|---|---|

@@ -3,12 +3,14 @@
 import json
 import math
 import statistics
+from collections import Counter
 from pathlib import Path
 
 import pytest
 from conftest import load_script
 
 from quantized_decode_kernels import perplexity
+from quantized_decode_kernels.report import CALL, UNEXPLAINED, kernel_table, kernel_timings
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "results"
@@ -39,3 +41,15 @@ def test_the_document_holds_the_recorded_perplexities():
         mean = s["negative_log_likelihood"] / s["predicted_tokens"]
         assert s["perplexity"] == pytest.approx(math.exp(mean), rel=1e-12)
     assert perplexity.table(record) in (ROOT / "docs" / "perplexity.md").read_text(encoding="utf-8")
+
+
+def test_the_results_page_holds_the_recorded_kernel_times():
+    record = json.loads((RESULTS / "kernels-20261224.json").read_text(encoding="utf-8"))
+    calibration = json.loads((RESULTS / record["calibration"]).read_text(encoding="utf-8"))
+    rows = kernel_timings(record, calibration)
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    assert kernel_table(rows) in page
+    reasons = Counter(row["reason"] for row in rows)
+    counts = f"Of the {len(rows)} timings, {reasons[None]} lie within 25 percent of the prediction"
+    counts += f", {reasons[CALL]} are misses explained by the cost of a call"
+    assert f"{counts} and {reasons[UNEXPLAINED]} are misses that are not explained." in page
