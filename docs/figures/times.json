@@ -10,14 +10,14 @@
   "results/decode-20261224.json": "119ad7dc623221221278d04ae4620347bad6a4adfd1c57d01c5fd79d66b0cdef",
   "results/perplexity-20261224.json": "e14eec11f18b300391f91e8af809e4dc0070349a2892ba05a2ae6e87fa5212fa",
   "results/bandwidth-20261224.json": "673425c543eb7baaf3672bd569545ede66c160f466ac29bd80ecf083e1f4eb5d",
-  "scripts/draw_figure.py": "9c35126441570b3ed3079065abca0c88fabb50b5039fe81458d6c6343d932888",
+  "scripts/draw_figure.py": "1da9d9eb11200dc4da81a7356325bee46d2a680cf075131cf28be0669dd768a9",
   "src/quantized_decode_kernels/report.py": "2d7b2efb844f0edbbd0efeceb4204a98e67db667b91868871d8740f5194a43c1"
  },
  "outputs": {
-  "times-wide.svg": "5807c64646a301b82431a3ef21c9a1de2160f5340085a50cbf5cbe87bb41d546",
-  "times-wide.png": "c0992e9b0f614fcdc7e967572f023414705cfdded0ab900e3f35e1c4b409180c",
-  "times-narrow.svg": "fd10c718f652ee82ac0c910efdc5b97ec24767b0ed2a460b72de9e83a82c9263",
-  "times-narrow.png": "7a30089360c14cfd693ddea99bc63291a31b1157684f4bc01b29b2d54d89842b"
+  "times-wide.svg": "1a2912ec012b06b8d88da3f32626de61890a5b108d41d2629ef143c53c648727",
+  "times-wide.png": "db4c0687384c8010d4a3b52c5db2daf43b70dc6ec74a8803f4aca35630d2dc16",
+  "times-narrow.svg": "07e0f678038a1c73dc855df85c6d02fd92935dd28dd09d5d4d44460dac88c54d",
+  "times-narrow.png": "0cfd8ae8feddaee8369b0207aa142ce97b52d0e1974d37d0295f21c7930f6fc9"
  },
  "rows": [
   {

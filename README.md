@@ -6,7 +6,7 @@ As of December 24, 2026, the repository holds the [choice of model, text and for
 
 <picture>
 <source media="(max-width: 700px)" srcset="docs/figures/times-narrow.svg">
-<img src="docs/figures/times-wide.svg" alt="Measured time over predicted time for six paths, with the perplexity of each. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
+<img src="docs/figures/times-wide.svg" alt="Measured time over predicted time for six paths. The perplexity, the quality cost, is 11.335 for the three int4 paths, 9.126 and 9.127 for int8 CUDA and int8 Triton, and 9.106 in 16 bits. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
 </picture>
 
 ## Plan

@@ -2,7 +2,7 @@
 
 python scripts/draw_figure.py --fonts <folder of the static faces of Inter 4.001>
 
-The figure follows the Obscur rules: black, white lettering, gray for the rest, no hue. It is written
+The figure is black with white lettering, gray for the rest and no hue. It is written
 to docs/figures as SVG and PNG, wide and narrow, with a receipt of what went into it. Drawing needs
 matplotlib. Reading the records does not.
 """
@@ -129,7 +129,7 @@ def draw(edition: dict, rows: list[dict], fonts: Path):
     width, margin, size = edition["width"], edition["margin"], edition["size"]
     line = round(size * 100 / 72 * 1.3)
     row_height = max(130, 2 * line + 24)
-    title_extra = 56 * (len(edition["title"]) - 1)
+    title_extra = 72 * (len(edition["title"]) - 1)
     head = margin + 70 + title_extra + line * (len(edition["subtitle"]) + 2 + edition["key_step"][1])
     top = head + 20
     bottom = top + row_height * len(rows)
@@ -172,7 +172,7 @@ def draw(edition: dict, rows: list[dict], fonts: Path):
         return left + (right - left) * math.log(ratio / LOWEST) / math.log(HIGHEST / LOWEST)
 
     for n, words in enumerate(edition["title"]):
-        write(margin, margin + 10 + 56 * n, words, "Bold", at=40)
+        write(margin, margin + 10 + 72 * n, words, "Bold", at=40)
     y = margin + 72 + title_extra
     for words in edition["subtitle"]:
         write(margin, y, words, color=MUTED)
@@ -191,7 +191,7 @@ def draw(edition: dict, rows: list[dict], fonts: Path):
     for edge in band:
         stroke(edge, top, edge, bottom, BORDER, 1, (4, 4))
     for tick in TICKS:
-        stroke(across(tick), top, across(tick), bottom, BORDER if tick == 1 else DIVIDER, 2)
+        stroke(across(tick), top, across(tick), bottom, BORDER if tick == 1 else DIVIDER, 2 if tick == 1 else 1)
         write(across(tick), bottom + 34, str(tick), align="center")
     for n, words in enumerate(edition["axis"], start=1):
         write((left + right) / 2, bottom + 34 + line * n, words, color=MUTED, align="center")
