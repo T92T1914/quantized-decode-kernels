@@ -37,4 +37,6 @@ The 4 bit kernel of PyTorch, `int4 torch`, takes up to 6 percent less time than 
 
 The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The reason is not known. The four misses of `int4 Triton` that the rule marks with `c` are weak evidence. The smallest call of that path took 164.3 microseconds, longer than its calls on 2048 by 2048, so the time of a small call is not a fixed cost for it.
 
-At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 24.5 percent and the 8 bit weights by 0.2 percent.
+At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
+
+The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 24.5 percent and the 8 bit weights by 0.2 percent.
