@@ -2,13 +2,14 @@
 
 from statistics import median
 
-from .cost import BATCHES
+from .cost import BATCHES, SHAPES
 
 MISS = 0.25
 CALL = "cost of a call"
+CARD = "work on the card"
 LAUNCHES = "launches"
 UNEXPLAINED = "not explained"
-MARKS = {None: "", CALL: " c", LAUNCHES: " l", UNEXPLAINED: " n"}
+MARKS = {None: "", CALL: " c", CARD: " w", LAUNCHES: " l", UNEXPLAINED: " n"}
 OTHER_CALIBRATION = "the predictions of the record are not those of this calibration"
 
 
@@ -45,6 +46,70 @@ def kernel_timings(record: dict, calibration: dict) -> list[dict]:
             }
         )
     return rows
+
+
+def card_parts(parts: dict) -> list[dict]:
+    """The medians of a record of scripts/time_parts.py, for each case of the kernel timings.
+
+    The work of a call is its time on the card beyond that of the smallest call of the path.
+    """
+    smallest = {c["path"]: c for c in parts["smallest_calls"]}
+    cases = {}
+    for t in parts["card"]:
+        case = cases.setdefault((t["path"], t["rows"], t["cols"], t["batch"]), {})
+        least = median(smallest[t["path"]]["card_seconds"])
+        case[t["weights"]] = median(t["card_seconds"]) - least
+        case["read"] = t.get("read_seconds")
+    return [
+        {
+            **dict(zip(("path", "rows", "cols", "batch"), case, strict=True)),
+            "smallest_call": median(smallest[case[0]]["finished_seconds"]),
+            "from_memory": times["device memory"],
+            "from_cache": times["cache"],
+            "read": times["read"],
+        }
+        for case, times in cases.items()
+    ]
+
+
+def explain_with_parts(rows: list[dict], parts: list[dict], calibration: dict) -> list[dict]:
+    """The rows of kernel_timings with the reasons that a later record of the parts gives.
+
+    Work on the card explains a miss if it takes longer with cached weights than reading the bytes
+    from device memory would, and if the timing follows from it and the cost of a call.
+    """
+    floor = calibration["launch_floor_seconds"]
+    case = ("path", "rows", "cols", "batch")
+    measured_parts = {tuple(p[key] for key in case): p for p in parts}
+    explained = []
+    for r in rows:
+        part = measured_parts[tuple(r[key] for key in case)]
+        reading, call = r["predicted"] - floor, part["smallest_call"]
+        reason = None
+        if is_miss(r["measured"], r["predicted"]):
+            if part["from_cache"] > reading and not is_miss(
+                r["measured"], call + part["from_cache"]
+            ):
+                reason = CARD
+            else:
+                reason = UNEXPLAINED if is_miss(r["measured"], call + reading) else CALL
+        explained.append({**r, "smallest_call": call, "reason": reason})
+    return explained
+
+
+def card_table(parts: list[dict], shapes=SHAPES) -> str:
+    """Microseconds of work on the card with cached weights over the counted reads, as Markdown."""
+    head = ["Path", "Rows by columns", *(f"Batch {b}" for b in BATCHES)]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    cells = {}
+    for p in parts:
+        ratio = f" ({p['from_cache'] / p['read']:.2f})" if p["read"] else ""
+        cells[p["path"], p["rows"], p["cols"], p["batch"]] = f"{1e6 * p['from_cache']:.1f}{ratio}"
+    for path in dict.fromkeys(p["path"] for p in parts):
+        for rows, cols in shapes:
+            row = " | ".join(cells[path, rows, cols, b] for b in BATCHES)
+            lines.append(f"| `{path}` | {rows} by {cols} | {row} |")
+    return "\n".join(lines)
 
 
 def kernel_table(rows: list[dict]) -> str:

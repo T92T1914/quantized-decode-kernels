@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The section on splitting a miss was added on December 25, 2026, after the first times had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -124,7 +124,52 @@ A decode step waited for its launches when the record marks it and its time lies
 
 Waiting makes a step longer. It makes a saving smaller when the step with fewer bytes waits, and larger when the 16 bit step does. A saving that is too small is therefore explained by launches only when the step with fewer bytes waited, and a saving that is too large only when the 16 bit step waited.
 
-Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. The tables of the steps and the savings mark a miss explained by launches with `l` and one that is not explained with `n`. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rules for the kernels, the steps and the savings.
+Every other miss is listed as not explained, unless a [further measurement](#splitting-a-miss) gives a reason. Such a reason comes after the timing, and the results page has to say so. The tables of the steps and the savings mark a miss explained by launches with `l` and one that is not explained with `n`. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rules for the kernels, the steps and the savings.
+
+## Splitting a miss
+
+This section was written on December 25, 2026, after the times of December 24 had been read and before the run it describes. The record of December 24 leaves 38 kernel timings without a reason. [`scripts/time_parts.py`](../scripts/time_parts.py) takes a call apart to find one. It measures three things for each of the six paths.
+
+1. The cost of a call. The smallest call is timed in windows of 50 calls until the median of a window lies within 5 percent of the one before, for at most 40 windows. The last window counts. Every sample holds the time at which the call was launched and the time at which the card had finished. The call on 2048 by 2048 at batch 1 is timed in the same way.
+2. The work on the card. Two CUDA events enclose 20 calls, and their difference divided by 20 is one sample. CUDA reads both times on the card, with a resolution of about 0.5 microseconds ([CUDA Runtime API](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EVENT.html)). The card first copies 4 GiB, and all 20 calls are launched while it does. A sample is thrown away if the card reached the first event before the last call was launched, so no sample contains a wait for a launch. Windows may hand the launches to the card in several portions, and a pause between two portions would count as work. Each of the 90 cases has 20 samples. The work of a call is the median less the median of the smallest call, measured in the same way.
+3. The same work with one copy of the weights, which stays in the L2 cache. The largest copy has 33.6 MB and the cache 75.5 MB. If a call takes as long with cached weights as with weights in device memory, the bandwidth of device memory is not what limits it.
+
+### Reads inside a multiprocessor
+
+A multiprocessor holds its L1 cache and its shared memory in 32 banks. Each bank gives one word of 4 bytes per clock, and lanes of a warp that ask one bank for different words are served one after the other ([CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html), on shared memory). [Han and Talbot](https://doi.org/10.48550/arxiv.2611.23022) measured loads on three other NVIDIA cards, the V100, the A100 and the H100. In their preprint the same conflicts occur for global loads that hit the L1 cache, a load of 16 bytes is served for groups of neighbouring lanes with the conflicts of the groups added up, and a multiprocessor makes at most one bank access per clock. An RTX 4090 was not among their cards.
+
+The count here assumes that this holds for the RTX 4090 and that a group has eight lanes, which together ask for 128 bytes. A group then takes as many clocks as its busiest bank has different words to give. A load without conflicts takes 4 clocks for a warp.
+
+In `int4 CUDA` the activations of neighbouring lanes start 64 bytes apart, because each lane holds 32 weights. Eight lanes cover 512 bytes, and four of them meet in every bank they use. An activation load takes 16 clocks. In `int8 CUDA` the lanes start 32 bytes apart and the load takes 8. Both kernels do the same arithmetic with an activation and read the same number of activations, so the count predicts twice the time for `int4 CUDA` where these loads are the limit.
+
+The Triton kernels copy 128 rebuilt weights of each of eight rows and 128 activations of each vector to shared memory, and `tl.dot` reads them back in 16 byte loads. The rows start 512 bytes apart, and so do the vectors. Lanes that read different rows therefore always meet in the same bank. At batch 1 the eight lanes of a group read eight rows and one vector, and a load of weights with its load of activations takes 32 + 4 = 36 clocks. At batch 2 they read four rows and two vectors, which takes 16 + 8 = 24. At batch 4 it is 24 again, and at batch 8 and 16 it is 4 + 32 = 36. Each of the 128 threads of a block makes 32 such pairs of loads for every 128 columns.
+
+The predicted time is the count divided by 128 multiprocessors and by 2,865 MHz, the clock that the record of December 24 shows in 16 of 18 readings under load. In microseconds:
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 0.7 | 1.4 | 2.9 | 5.7 | 11.4 |
+| `int4 CUDA` | 8192 by 2048 | 2.9 | 5.7 | 11.4 | 22.9 | 45.7 |
+| `int4 CUDA` | 2048 by 8192 | 2.9 | 5.7 | 11.4 | 22.9 | 45.7 |
+| `int4 Triton` | 2048 by 2048 | 51.5 | 34.3 | 34.3 | 51.5 | 51.5 |
+| `int4 Triton` | 8192 by 2048 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
+| `int4 Triton` | 2048 by 8192 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
+| `int8 CUDA` | 2048 by 2048 | 0.4 | 0.7 | 1.4 | 2.9 | 5.7 |
+| `int8 CUDA` | 8192 by 2048 | 1.4 | 2.9 | 5.7 | 11.4 | 22.9 |
+| `int8 CUDA` | 2048 by 8192 | 1.4 | 2.9 | 5.7 | 11.4 | 22.9 |
+| `int8 Triton` | 2048 by 2048 | 51.5 | 34.3 | 34.3 | 51.5 | 51.5 |
+| `int8 Triton` | 8192 by 2048 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
+| `int8 Triton` | 2048 by 8192 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
+
+[`banks.py`](../src/quantized_decode_kernels/banks.py) computes the table. For the CUDA kernels it counts the loads of activations and for the Triton kernels the loads of `tl.dot`. A test on the card reads the addresses out of the code that Triton compiled and finds the same count. The other accesses to shared memory in that loop would add at most 5 percent.
+
+This rule was found by looking for a count that fits the times of December 24, so its agreement with them is no evidence. The work on the card has not been measured yet. The counted reads explain the work of a call if they lie within 25 percent of it with cached weights.
+
+### The mark of a split miss
+
+Let `C` be the median of the last window of the smallest call and `W` the work of a call with cached weights. A miss of December 24 is explained by work on the card when `W` is longer than `bytes / B` and the timing lies within 25 percent of `C + W`. Otherwise the rule of the section above is applied again with this `C`. The results page marks the first kind with `w` and says that the reason was measured after the timing.
+
+The mark says that the card was busy for that long without reading weights from device memory. What it was busy with is a second question, which the counted reads may answer. They are not counted for `int4 torch` and `bf16 matmul`, whose code belongs to other projects.
 
 ## Limits
 

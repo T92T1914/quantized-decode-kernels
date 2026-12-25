@@ -7,8 +7,12 @@ import pytest
 from quantized_decode_kernels.cost import BATCHES
 from quantized_decode_kernels.report import (
     CALL,
+    CARD,
     LAUNCHES,
     UNEXPLAINED,
+    card_parts,
+    card_table,
+    explain_with_parts,
     kernel_table,
     kernel_timings,
     launch_table,
@@ -220,3 +224,94 @@ def test_steps_of_another_calibration_are_refused():
     other["predicted_seconds"] = 11 * MS
     with pytest.raises(ValueError, match="not those of this calibration"):
         step_timings({"timings": [other]}, STEP_CALIBRATION)
+
+
+def parts_record(call, memory, cache, batches=(1,), read=None):
+    """The record of one path, whose smallest call takes 2 us on the card."""
+    smallest = {"path": "slow", "finished_seconds": samples(call), "card_seconds": samples(2)}
+    entries = []
+    for shape, batch in itertools.product(SHAPES, batches):
+        case = {"path": "slow", "format": "int4", "rows": shape[0], "cols": shape[1]}
+        for weights, work in (("cache", cache), ("device memory", memory)):
+            entry = {**case, "batch": batch, "weights": weights}
+            entry["card_seconds"] = samples(work + 2)
+            if read is not None:
+                entry["read_seconds"] = read * US
+            entries.append(entry)
+    return {"smallest_calls": [smallest], "card": entries}
+
+
+def test_the_work_of_a_call_leaves_out_that_of_the_smallest_call():
+    (part, _) = card_parts(parts_record(call=30, memory=17, cache=12, read=11))
+    assert (part["path"], part["rows"], part["cols"], part["batch"]) == ("slow", *SHAPES[0], 1)
+    assert part["smallest_call"] == 30 * US and part["read"] == 11 * US
+    assert part["from_memory"] == pytest.approx(17 * US)
+    assert part["from_cache"] == pytest.approx(12 * US)
+
+
+@pytest.mark.parametrize(
+    "microseconds, call, cache, reason",
+    [
+        # Within 25 percent of the prediction of 20 us, so no miss, whatever the card did.
+        (24.9, 30, 200, None),
+        # 30 + 50 us, more than the 10 us of reading the bytes.
+        (80, 30, 50, CARD),
+        (99.9, 30, 50, CARD),
+        (100.1, 30, 50, UNEXPLAINED),
+        (59.9, 30, 50, UNEXPLAINED),
+        # The card was no longer busy than with reading, so only the earlier rule is left.
+        (40, 30, 9.9, CALL),
+        (40, 30, 10.1, CARD),
+        # The call has settled at 15 us and no longer explains 40 us, which it did at 30.
+        (40, 15, 5, UNEXPLAINED),
+        # Work that does not fit the timing leaves the earlier rule as well.
+        (40, 30, 90, CALL),
+    ],
+)
+def test_the_parts_of_a_call_explain_a_miss(microseconds, call, cache, reason):
+    rows = kernel_timings(record(timing("slow", SHAPES[0], 1, microseconds)), CALIBRATION)
+    parts = card_parts(parts_record(call, memory=300, cache=cache))
+    (row,) = explain_with_parts(rows, parts, CALIBRATION)
+    assert row["reason"] == reason
+    assert row["smallest_call"] == call * US and row["measured"] == rows[0]["measured"]
+
+
+def test_the_table_of_the_work_on_the_card():
+    first = {shape: 10 * (i + 1) for i, shape in enumerate(SHAPES)}
+    parts = [
+        {
+            "path": path,
+            "rows": shape[0],
+            "cols": shape[1],
+            "batch": batch,
+            "from_cache": (first[shape] + batch) * US,
+            "read": 10 * US if path == "slow" else None,
+        }
+        for path, shape, batch in itertools.product(("slow", "quick"), SHAPES, (16, 8, 4, 2, 1))
+    ]
+    lines = card_table(parts, SHAPES).splitlines()
+    assert lines[0] == (
+        "| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |"
+    )
+    assert lines[2] == (
+        "| `slow` | 2048 by 8192 | 11.0 (1.10) | 12.0 (1.20) | 14.0 (1.40) | 18.0 (1.80) "
+        "| 26.0 (2.60) |"
+    )
+    assert lines[5] == "| `quick` | 8192 by 2048 | 21.0 | 22.0 | 24.0 | 28.0 | 36.0 |"
+
+
+def test_a_miss_explained_by_the_card_has_its_own_mark():
+    rows = [
+        {
+            "path": "slow",
+            "rows": 2048,
+            "cols": 8192,
+            "batch": batch,
+            "measured": 80 * US,
+            "predicted": 20 * US,
+            "smallest_call": 30 * US,
+            "reason": CARD,
+        }
+        for batch in BATCHES
+    ]
+    assert "| 30.0 | 80.0 (4.00 w) |" in kernel_table(rows)
