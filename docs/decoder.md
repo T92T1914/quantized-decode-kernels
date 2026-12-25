@@ -6,9 +6,9 @@ The decoder replaces the seven linear layers in each of the 24 decoder layers, 1
 
 ## Launches in one step
 
-A Python program hands every operation to the card in a separate launch and spends time on each one. That time does not depend on the format of the weights, so in a decoder with many launches it can hide what fewer bytes save.
+A Python program hands every operation to the card in a separate launch and spends time on each one. In a decoder with many launches that time can hide what fewer bytes save.
 
-One decode step with 24 layers takes 580 launches in this decoder, for every path and every batch size in [model.md](model.md). In `transformers` 5.27.1 it takes 1,030 with the default cache and 1,181 with a cache of 64 fixed positions. The PyTorch profiler counted them on a small random model. The chosen model at batch 1 gave the same three counts. The launch floor `F` of [model.md](model.md) is the time of one launch and of the wait for the card after it. How long a launch takes without that wait has not been measured.
+One decode step with 24 layers takes 580 launches in this decoder, for every path and every batch size in [model.md](model.md). In `transformers` 5.27.1 it takes 1,030 with the default cache and 1,181 with a cache of 64 fixed positions. The PyTorch profiler counted them on a small random model. The chosen model at batch 1 gave the same three counts. The launch floor `F` of [model.md](model.md) is the time of one launch and of the wait for the card after it. In the [timed decode steps](results.md#time-of-one-decode-step) a launch without that wait took 12 to 17 microseconds on average with the CUDA, `torch` and 16 bit paths and 27 to 32 with the Triton paths.
 
 `transformers` remains the reference for the scores. With the chosen checkpoint converted to float32, both gave identical scores for a sentence of 14 tokens on a CPU on December 24, 2026. This check is not part of the tests.
 
