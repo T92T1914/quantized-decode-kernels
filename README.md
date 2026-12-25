@@ -18,7 +18,7 @@ As of December 24, 2026, the repository holds the [choice of model, text and for
 | 3 | Write the CUDA kernels, register them as PyTorch custom operators and test them | Done |
 | 4 | Write the Triton kernels and run the same tests | Done |
 | 5 | Time the kernels and the model, and give a reason for every miss over 25 percent or state that it is not explained | Done. [38 of 90 kernel timings and 6 of 30 decode steps](docs/results.md) are misses that are not explained. The reason for 4 more kernel timings rests on a call that had not settled |
-| 6 | Publish the results page with a figure of predicted against measured time | [The page](docs/results.md) holds the figure. No project site is published |
+| 6 | Publish the results page with a figure of predicted against measured time | Done. [The page](docs/results.md) holds the figure and the [project site](https://t92t1914.github.io/quantized-decode-kernels/) shows it |
 
 ## Tests
 
