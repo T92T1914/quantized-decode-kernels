@@ -76,4 +76,4 @@ The tests do not cover speed or the weights of the chosen model.
 
 ## Limits
 
-The CUDA kernels never divide a row between warps. A matrix of 2048 rows therefore occupies 2048 warps, which is 16 for each of the 128 multiprocessors of an RTX 4090. Whether that is enough to use the full memory bandwidth of the card has not been measured.
+The CUDA kernels never divide a row between warps. A matrix of 2048 rows therefore occupies 2048 warps, which is 16 for each of the 128 multiprocessors of an RTX 4090. The calls of `int8 CUDA` on 2048 by 2048 take 0.97 to 1.05 times the predicted time up to batch 8 ([results.md](results.md)). About two thirds of that prediction is the launch floor, so this does not show that 2048 rows use the full memory bandwidth of the card.

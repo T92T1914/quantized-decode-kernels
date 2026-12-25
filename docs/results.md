@@ -37,11 +37,13 @@ The 4 bit kernel of PyTorch, `int4 torch`, takes up to 6 percent less time than 
 
 The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The reason is not known. The four misses of `int4 Triton` that the rule marks with `c` are weak evidence. The smallest call of that path took 164.3 microseconds, longer than its calls on 2048 by 2048, so the time of a small call is not a fixed cost for it.
 
-At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 24.5 percent and the 8 bit weights by 0.2 percent.
+At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
+
+The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 24.5 percent and the 8 bit weights by 0.2 percent.
 
 ## Time of one decode step
 
-`scripts/time_decode.py` ran the model in the same turn by the protocol of [model.md](model.md#timing-a-decode-step). The record is [decode-20261224.json](../results/decode-20261224.json). The card was at 0 percent load before the run.
+`scripts/time_decode.py` ran the model directly after the kernels by the protocol of [model.md](model.md#timing-a-decode-step). The record is [decode-20261224.json](../results/decode-20261224.json). The card was at 0 percent load before the run.
 
 Tokens per second, over all rows of the batch:
 
@@ -54,7 +56,7 @@ Tokens per second, over all rows of the batch:
 | `int8 Triton` | 43 | 115 | 222 | 324 | 665 |
 | `bf16 matmul` | 106 | 211 | 406 | 835 | 1,680 |
 
-The 8 bit weights raise the [perplexity](perplexity.md#result) from 9.106 to 9.126 and the 4 bit weights raise it to 11.335. With `int8 CUDA` the model decodes 13 to 24 percent more tokens per second than in 16 bits, and with `int4 CUDA` 16 to 22 percent more. The two lie within 5 percent of each other, so on this card and in this decoder the 4 bit weights cost quality and add almost no speed over 8 bits. The Triton kernels decode slower than 16 bits at every batch size.
+The 8 bit weights raise the [perplexity](perplexity.md#result) from 9.106 to 9.126 and the 4 bit weights raise it to 11.335. With `int8 CUDA` the model decodes 13 to 24 percent more tokens per second than in 16 bits, and with `int4 CUDA` 16 to 22 percent more. `int4 CUDA` decodes between 3 percent fewer and 5 percent more tokens per second than `int8 CUDA`, so in this decoder the smaller weights of that kernel cost quality and bring little speed. `int4 torch` decodes 3 to 6 percent more than `int4 CUDA` at every batch size. The Triton kernels decode fewer tokens per second than 16 bits at every batch size.
 
 The median step in milliseconds, with its ratio to the prediction. `l` marks a miss explained by launches and `n` a miss that is not explained:
 
@@ -78,7 +80,9 @@ All 30 steps are misses, 24 explained by launches and 6 not explained. The predi
 | `int8 Triton` | 15.91 | 17.04 | 16.57 | 16.36 | 16.03 |
 | `bf16 matmul` | 9.24 | 9.24 | 9.62 | 9.35 | 9.27 |
 
-The decoder launches about 580 calls from Python for each step. That takes 7 to 10 ms for the CUDA, `torch` and 16 bit paths and 16 to 18 ms for the Triton paths, so the bytes of the weights have little part in the time of a step.
+The decoder launches 580 calls from Python for each step. That takes 7 to 10 ms for the CUDA, `torch` and 16 bit paths, and the card finishes 0.2 to 0.7 ms after the last launch. The bytes of the weights therefore have little part in the time of these steps.
+
+For the Triton paths the launches take 16 to 18 ms. The card finishes 0.3 to 1.4 ms after them at batch 2 and 4, where the rule marks the steps with `l`, and 5 to 8 ms after them at the other batch sizes. The mark is weak evidence here. The same calls timed one by one add up to 20 to 24 ms without the launch floor, longer than these steps, so the card may have been busy throughout.
 
 The time saved against 16 bits in milliseconds, with its ratio to the prediction:
 
@@ -91,3 +95,5 @@ The time saved against 16 bits in milliseconds, with its ratio to the prediction
 | `int8 Triton` | -13.85 (-7.33 n) | -7.91 (-4.19 l) | -8.15 (-4.32 l) | -15.09 (-7.99 n) | -14.55 (-7.70 n) |
 
 Of the 25 savings, 5 lie within 25 percent of the prediction, 14 are misses explained by launches and 6 are misses that are not explained. All 6 belong to the Triton paths, which take longer than 16 bits and save nothing.
+
+The 5 savings near the prediction are no evidence for the bandwidth model. The 16 bit path takes 1.1 to 2.2 ms longer to launch than the CUDA and `torch` paths, and that difference is about as large as the whole saving. Why the launches differ was not measured.
