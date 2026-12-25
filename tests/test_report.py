@@ -13,6 +13,7 @@ from quantized_decode_kernels.report import (
     card_parts,
     card_table,
     explain_with_parts,
+    split_table,
     kernel_table,
     kernel_timings,
     launch_table,
@@ -226,9 +227,10 @@ def test_steps_of_another_calibration_are_refused():
         step_timings({"timings": [other]}, STEP_CALIBRATION)
 
 
-def parts_record(call, memory, cache, batches=(1,), read=None):
+def parts_record(call, memory, cache, batches=(1,), read=None, settled=True):
     """The record of one path, whose smallest call takes 2 us on the card."""
     smallest = {"path": "slow", "finished_seconds": samples(call), "card_seconds": samples(2)}
+    smallest["settled"] = settled
     entries = []
     for shape, batch in itertools.product(SHAPES, batches):
         case = {"path": "slow", "format": "int4", "rows": shape[0], "cols": shape[1]}
@@ -247,6 +249,16 @@ def test_the_work_of_a_call_leaves_out_that_of_the_smallest_call():
     assert part["smallest_call"] == 30 * US and part["read"] == 11 * US
     assert part["from_memory"] == pytest.approx(17 * US)
     assert part["from_cache"] == pytest.approx(12 * US)
+    assert part["reads_explain"]
+
+
+@pytest.mark.parametrize(
+    "work, explained", [(7.4, False), (7.6, True), (12.4, True), (12.6, False)]
+)
+def test_the_counted_reads_explain_work_within_a_quarter_of_them(work, explained):
+    part = card_parts(parts_record(call=30, memory=17, cache=work, read=10))[0]
+    assert part["reads_explain"] is explained
+    assert not card_parts(parts_record(call=30, memory=17, cache=work))[0]["reads_explain"]
 
 
 @pytest.mark.parametrize(
@@ -259,13 +271,13 @@ def test_the_work_of_a_call_leaves_out_that_of_the_smallest_call():
         (99.9, 30, 50, CARD),
         (100.1, 30, 50, UNEXPLAINED),
         (59.9, 30, 50, UNEXPLAINED),
-        # The card was no longer busy than with reading, so only the earlier rule is left.
+        # The cost of a call explains 40 us already, whether the work is a little longer or not.
         (40, 30, 9.9, CALL),
-        (40, 30, 10.1, CARD),
+        (40, 30, 10.1, CALL),
         # The call has settled at 15 us and no longer explains 40 us, which it did at 30.
         (40, 15, 5, UNEXPLAINED),
-        # Work that does not fit the timing leaves the earlier rule as well.
-        (40, 30, 90, CALL),
+        # The card works for 90 us, so 40 us are not the cost of a call and reading.
+        (40, 30, 90, UNEXPLAINED),
     ],
 )
 def test_the_parts_of_a_call_explain_a_miss(microseconds, call, cache, reason):
@@ -274,6 +286,28 @@ def test_the_parts_of_a_call_explain_a_miss(microseconds, call, cache, reason):
     (row,) = explain_with_parts(rows, parts, CALIBRATION)
     assert row["reason"] == reason
     assert row["smallest_call"] == call * US and row["measured"] == rows[0]["measured"]
+
+
+def test_a_smallest_call_that_never_settled_explains_nothing():
+    rows = kernel_timings(record(timing("slow", SHAPES[0], 1, 80)), CALIBRATION)
+    for settled, reason in ((True, CARD), (False, UNEXPLAINED)):
+        parts = card_parts(parts_record(call=30, memory=300, cache=50, settled=settled))
+        assert explain_with_parts(rows, parts, CALIBRATION)[0]["reason"] == reason
+
+
+def test_the_table_of_a_call_in_parts_sets_their_sum_beside_the_whole():
+    recorded = parts_record(call=30, memory=20, cache=10)
+    case = {"path": "slow", "rows": SHAPES[0][0], "cols": SHAPES[0][1], "batch": 1}
+    recorded["split_calls"] = [
+        {**case, "weights": w, "launched_seconds": samples(12), "finished_seconds": samples(50)}
+        for w in ("device memory", "cache")
+    ]
+    lines = split_table(recorded, card_parts(recorded)).splitlines()
+    assert lines[0].startswith("| Path | Weights in | Launch | Work on the card | Whole call |")
+    assert lines[2:] == [
+        "| `slow` | device memory | 12.0 | 20.0 | 50.0 | 50.0 (1.00) |",
+        "| `slow` | cache | 12.0 | 10.0 | 50.0 | 40.0 (0.80) |",
+    ]
 
 
 def test_the_table_of_the_work_on_the_card():
@@ -285,11 +319,12 @@ def test_the_table_of_the_work_on_the_card():
             "cols": shape[1],
             "batch": batch,
             "from_cache": (first[shape] + batch) * US,
+            "from_memory": 2 * (first[shape] + batch) * US,
             "read": 10 * US if path == "slow" else None,
         }
         for path, shape, batch in itertools.product(("slow", "quick"), SHAPES, (16, 8, 4, 2, 1))
     ]
-    lines = card_table(parts, SHAPES).splitlines()
+    lines = card_table(parts, shapes=SHAPES).splitlines()
     assert lines[0] == (
         "| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |"
     )
@@ -298,6 +333,8 @@ def test_the_table_of_the_work_on_the_card():
         "| 26.0 (2.60) |"
     )
     assert lines[5] == "| `quick` | 8192 by 2048 | 21.0 | 22.0 | 24.0 | 28.0 | 36.0 |"
+    lines = card_table(parts, "from_memory", "from_cache", SHAPES).splitlines()
+    assert lines[5].startswith("| `quick` | 8192 by 2048 | 42.0 (2.00) | 44.0 (2.00) |")
 
 
 def test_a_miss_explained_by_the_card_has_its_own_mark():

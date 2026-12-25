@@ -51,7 +51,8 @@ def kernel_timings(record: dict, calibration: dict) -> list[dict]:
 def card_parts(parts: dict) -> list[dict]:
     """The medians of a record of scripts/time_parts.py, for each case of the kernel timings.
 
-    The work of a call is its time on the card beyond that of the smallest call of the path.
+    The work of a call is its time on the card beyond that of the smallest call of the path. The
+    counted reads explain it if it lies within 25 percent of them.
     """
     smallest = {c["path"]: c for c in parts["smallest_calls"]}
     cases = {}
@@ -64,9 +65,11 @@ def card_parts(parts: dict) -> list[dict]:
         {
             **dict(zip(("path", "rows", "cols", "batch"), case, strict=True)),
             "smallest_call": median(smallest[case[0]]["finished_seconds"]),
+            "settled": smallest[case[0]]["settled"],
             "from_memory": times["device memory"],
             "from_cache": times["cache"],
             "read": times["read"],
+            "reads_explain": times["read"] and not is_miss(times["cache"], times["read"]),
         }
         for case, times in cases.items()
     ]
@@ -75,8 +78,9 @@ def card_parts(parts: dict) -> list[dict]:
 def explain_with_parts(rows: list[dict], parts: list[dict], calibration: dict) -> list[dict]:
     """The rows of kernel_timings with the reasons that a later record of the parts gives.
 
-    Work on the card explains a miss if it takes longer with cached weights than reading the bytes
-    from device memory would, and if the timing follows from it and the cost of a call.
+    A call takes its cost and then the longer of two times, that of reading its bytes from device
+    memory and that of its work on the card with cached weights. A miss that this does not fit
+    stays unexplained. One that needs the work on the card to fit has a mark of its own.
     """
     floor = calibration["launch_floor_seconds"]
     case = ("path", "rows", "cols", "batch")
@@ -87,28 +91,46 @@ def explain_with_parts(rows: list[dict], parts: list[dict], calibration: dict) -
         reading, call = r["predicted"] - floor, part["smallest_call"]
         reason = None
         if is_miss(r["measured"], r["predicted"]):
-            if part["from_cache"] > reading and not is_miss(
-                r["measured"], call + part["from_cache"]
-            ):
-                reason = CARD
+            longer = max(part["from_cache"], reading)
+            if not part["settled"] or is_miss(r["measured"], call + longer):
+                reason = UNEXPLAINED
             else:
-                reason = UNEXPLAINED if is_miss(r["measured"], call + reading) else CALL
+                reason = CARD if is_miss(r["measured"], call + reading) else CALL
         explained.append({**r, "smallest_call": call, "reason": reason})
     return explained
 
 
-def card_table(parts: list[dict], shapes=SHAPES) -> str:
-    """Microseconds of work on the card with cached weights over the counted reads, as Markdown."""
+def card_table(parts: list[dict], work="from_cache", over="read", shapes=SHAPES) -> str:
+    """Microseconds of work on the card, with its ratio to another time of the part, as Markdown."""
     head = ["Path", "Rows by columns", *(f"Batch {b}" for b in BATCHES)]
     lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     cells = {}
     for p in parts:
-        ratio = f" ({p['from_cache'] / p['read']:.2f})" if p["read"] else ""
-        cells[p["path"], p["rows"], p["cols"], p["batch"]] = f"{1e6 * p['from_cache']:.1f}{ratio}"
+        ratio = f" ({p[work] / p[over]:.2f})" if p[over] else ""
+        cells[p["path"], p["rows"], p["cols"], p["batch"]] = f"{1e6 * p[work]:.1f}{ratio}"
     for path in dict.fromkeys(p["path"] for p in parts):
         for rows, cols in shapes:
             row = " | ".join(cells[path, rows, cols, b] for b in BATCHES)
             lines.append(f"| `{path}` | {rows} by {cols} | {row} |")
+    return "\n".join(lines)
+
+
+def split_table(record: dict, parts: list[dict]) -> str:
+    """Microseconds of the calls that were timed whole and in parts, as Markdown.
+
+    The last column is the cost of a call and the work on the card, over the time of the whole call.
+    """
+    head = ["Path", "Weights in", "Launch", "Work on the card", "Whole call", "Sum of the parts"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    case = ("path", "rows", "cols", "batch")
+    found = {tuple(p[key] for key in case): p for p in parts}
+    for t in record["split_calls"]:
+        part = found[tuple(t[key] for key in case)]
+        work = part[{"device memory": "from_memory", "cache": "from_cache"}[t["weights"]]]
+        launch, whole = median(t["launched_seconds"]), median(t["finished_seconds"])
+        together = part["smallest_call"] + work
+        times = " | ".join(f"{1e6 * s:.1f}" for s in (launch, work, whole, together))
+        lines.append(f"| `{t['path']}` | {t['weights']} | {times} ({together / whole:.2f}) |")
     return "\n".join(lines)
 
 

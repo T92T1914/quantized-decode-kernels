@@ -11,7 +11,7 @@
   "results/perplexity-20261224.json": "e14eec11f18b300391f91e8af809e4dc0070349a2892ba05a2ae6e87fa5212fa",
   "results/bandwidth-20261224.json": "673425c543eb7baaf3672bd569545ede66c160f466ac29bd80ecf083e1f4eb5d",
   "scripts/draw_figure.py": "1da9d9eb11200dc4da81a7356325bee46d2a680cf075131cf28be0669dd768a9",
-  "src/quantized_decode_kernels/report.py": "986d38251b164be710555e0bb1c46ba432820a0b01006738bceb2bb27af6da29"
+  "src/quantized_decode_kernels/report.py": "9d10940c233c1c4a03864faa4d177d838842227ae2d08e806809b907599fc9b6"
  },
  "outputs": {
   "times-wide.svg": "1a2912ec012b06b8d88da3f32626de61890a5b108d41d2629ef143c53c648727",

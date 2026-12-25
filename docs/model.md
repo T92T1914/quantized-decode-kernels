@@ -130,15 +130,17 @@ Every other miss is listed as not explained, unless a [further measurement](#spl
 
 This section was written on December 25, 2026, after the times of December 24 had been read and before the run it describes. The record of December 24 leaves 38 kernel timings without a reason. [`scripts/time_parts.py`](../scripts/time_parts.py) takes a call apart to find one. It measures three things for each of the six paths.
 
-1. The cost of a call. The smallest call is timed in windows of 50 calls until the median of a window lies within 5 percent of the one before, for at most 40 windows. The last window counts. Every sample holds the time at which the call was launched and the time at which the card had finished. The call on 2048 by 2048 at batch 1 is timed in the same way.
-2. The work on the card. Two CUDA events enclose 20 calls, and their difference divided by 20 is one sample. CUDA reads both times on the card, with a resolution of about 0.5 microseconds ([CUDA Runtime API](https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__EVENT.html)). The card first copies 4 GiB, and all 20 calls are launched while it does. A sample is thrown away if the card reached the first event before the last call was launched, so no sample contains a wait for a launch. Windows may hand the launches to the card in several portions, and a pause between two portions would count as work. Each of the 90 cases has 20 samples. The work of a call is the median less the median of the smallest call, measured in the same way.
+1. The cost of a call. On December 24 the smallest call of `int4 Triton` still took about 165 microseconds after a second of calls and then fell to about 75. The smallest call is therefore timed in windows of 200 calls for at least 5 seconds, and on until the medians of the last ten windows lie within 10 percent of each other, for at most 30 seconds. The last window counts, and the record keeps the median of every window. Every sample holds the time at which the call was launched and the time at which the card had finished. The call on 2048 by 2048 at batch 1 is timed in the same way.
+2. The work on the card. Two CUDA events enclose 20 calls, and their difference divided by 20 is one sample. The card records the time of an event when it reaches it, on its own clock and with a resolution of about 0.5 microseconds ([CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#using-cuda-gpu-timers)). The card first copies 4 GiB, and all 20 calls are launched while it does. A sample is thrown away if the card reached the first event before the last call was launched, and the next copy is longer. No sample therefore contains a wait for a launch. Windows may hand the launches to the card in several portions, and a pause between two portions would count as work. Each of the 90 cases has 20 samples. The work of a call is the median less the median of the smallest call, measured in the same way.
 3. The same work with one copy of the weights, which stays in the L2 cache. The largest copy has 33.6 MB and the cache 75.5 MB. If a call takes as long with cached weights as with weights in device memory, the bandwidth of device memory is not what limits it.
+
+The whole call on 2048 by 2048 at batch 1 checks the parts. The results page sets it beside the sum of the cost of a call and the work on the card.
 
 ### Reads inside a multiprocessor
 
-A multiprocessor holds its L1 cache and its shared memory in 32 banks. Each bank gives one word of 4 bytes per clock, and lanes of a warp that ask one bank for different words are served one after the other ([CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html), on shared memory). [Han and Talbot](https://doi.org/10.48550/arxiv.2611.23022) measured loads on three other NVIDIA cards, the V100, the A100 and the H100. In their preprint the same conflicts occur for global loads that hit the L1 cache, a load of 16 bytes is served for groups of neighbouring lanes with the conflicts of the groups added up, and a multiprocessor makes at most one bank access per clock. An RTX 4090 was not among their cards.
+A multiprocessor holds its L1 cache and its shared memory in 32 banks. Each bank gives one word of 4 bytes per clock, and lanes of a warp that ask one bank for different words are served one after the other ([CUDA Programming Guide](https://docs.nvidia.com/cuda/cuda-programming-guide/02-basics/writing-cuda-kernels.html), on shared memory). [Han and Talbot](https://doi.org/10.48550/arxiv.2611.23022) measured loads on three other NVIDIA cards, the V100, the A100 and the H100. In their preprint the same conflicts occur for global loads that hit the L1 cache, a load of 16 bytes is served for groups of neighbouring lanes with the conflicts of the groups added up, and a multiprocessor makes at most one bank access per clock. It reaches that rate only while it serves two loads at once. An RTX 4090 was not among their cards.
 
-The count here assumes that this holds for the RTX 4090 and that a group has eight lanes, which together ask for 128 bytes. A group then takes as many clocks as its busiest bank has different words to give. A load without conflicts takes 4 clocks for a warp.
+The count here assumes that this holds for the RTX 4090, that every multiprocessor always has two loads to serve and that a group has eight lanes, which together ask for 128 bytes. A group then takes as many clocks as its busiest bank has different words to give. A load without conflicts takes 4 clocks for a warp. The count also assumes that the CUDA kernels find their activations in the L1 cache. At 8,192 columns and batch 16 these take 256 KB, and whether all of them stay there is not known.
 
 In `int4 CUDA` the activations of neighbouring lanes start 64 bytes apart, because each lane holds 32 weights. Eight lanes cover 512 bytes, and four of them meet in every bank they use. An activation load takes 16 clocks. In `int8 CUDA` the lanes start 32 bytes apart and the load takes 8. Both kernels do the same arithmetic with an activation and read the same number of activations, so the count predicts twice the time for `int4 CUDA` where these loads are the limit.
 
@@ -161,15 +163,25 @@ The predicted time is the count divided by 128 multiprocessors and by 2,865 MHz,
 | `int8 Triton` | 8192 by 2048 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
 | `int8 Triton` | 2048 by 8192 | 205.9 | 137.2 | 137.2 | 205.9 | 205.9 |
 
-[`banks.py`](../src/quantized_decode_kernels/banks.py) computes the table. For the CUDA kernels it counts the loads of activations and for the Triton kernels the loads of `tl.dot`. A test on the card reads the addresses out of the code that Triton compiled and finds the same count. The other accesses to shared memory in that loop would add at most 5 percent.
+[`banks.py`](../src/quantized_decode_kernels/banks.py) computes the table. For the CUDA kernels it counts the loads of activations and for the Triton kernels the loads of `tl.dot`. A test on the card reads the addresses out of the code that Triton compiled and finds the same count. The other accesses to shared memory in that loop would add at most 5 percent. The loads of weights are not counted for the CUDA kernels. They would add a quarter to the count of `int8 CUDA` at batch 1, a sixteenth to that of `int4 CUDA`, and less at larger batches.
 
-This rule was found by looking for a count that fits the times of December 24, so its agreement with them is no evidence. The work on the card has not been measured yet. The counted reads explain the work of a call if they lie within 25 percent of it with cached weights.
+This rule was found by looking for a count that fits the times of December 24, so its agreement with them is no evidence. The new run times the same kernels in another way. Where the count already fits a time of December 24, as it does for most Triton cases, agreement with the new run is expected and is no independent test. The run is new evidence for the CUDA kernels at small batches, where reading the weights hid the other work. A kernel with another layout in memory and a time predicted for it would test the rule itself.
+
+The counted reads explain the work of a call when the work with cached weights, divided by the count, lies between 0.75 and 1.25.
 
 ### The mark of a split miss
 
-Let `C` be the median of the last window of the smallest call and `W` the work of a call with cached weights. A miss of December 24 is explained by work on the card when `W` is longer than `bytes / B` and the timing lies within 25 percent of `C + W`. Otherwise the rule of the section above is applied again with this `C`. The results page marks the first kind with `w` and says that the reason was measured after the timing.
+Let `C` be the median of the last window of the smallest call and `W` the work of a call with cached weights. A call takes its cost and then the longer of its two kinds of work:
 
-The mark says that the card was busy for that long without reading weights from device memory. What it was busy with is a second question, which the counted reads may answer. They are not counted for `int4 torch` and `bf16 matmul`, whose code belongs to other projects.
+```
+C + max(W, bytes / B)
+```
+
+A miss of December 24 that lies more than 25 percent away from this is not explained. One that lies within 25 percent of it keeps the mark `c` if the rule of the section above explains it with this `C`, because the work on the card then adds nothing. The others are explained by work on the card and have the mark `w`. A path whose smallest call did not settle within 30 seconds has no `C`, and its misses are not explained.
+
+`C` and `W` come from a later run than the timings they explain, and the results page says so. As with the mark `c`, a `C` much larger than `W` leaves most of the 25 percent to `C`, and `W` could then be wrong by much more.
+
+The mark `w` says that the card was busy for that long without reading weights from device memory. What it was busy with is a second question, which the counted reads may answer. They are not counted for `int4 torch` and `bf16 matmul`, whose code belongs to other projects.
 
 ## Limits
 
