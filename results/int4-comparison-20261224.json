@@ -1,0 +1,54 @@
+{
+  "commit": "307b322379c1f0c6ae170c2f65b736f612c3d243",
+  "torch": "2.14.1+cu130",
+  "cuda": "13.0",
+  "torchao": "0.18.0",
+  "transformers": "5.27.1",
+  "sha256": {
+    "config.json": "33397f6af8090f7290f27ce6fb1cd23a95fd0915a5c648dfd10b6002aaf7fc48",
+    "model.safetensors": "1193528982f4ac0c0b707ce36fd7dc03a0ef6f3e1a432deb886dce2e90c300c0",
+    "tokenizer.json": "9ca9acddb6525a194ec8ac7a87f24fbba7232a9a15ffa1af0c1224fcd888e47c",
+    "test-00000-of-00001.parquet": "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91"
+  },
+  "tokens": 301948,
+  "window": 1024,
+  "triton_windows": "3.8.0.post29",
+  "gpu_query_before": "driver_version, name, pstate, utilization.gpu [%], memory.used [MiB], clocks.current.sm [MHz], clocks.current.memory [MHz], power.draw [W]\n621.47, NVIDIA GeForce RTX 4090, P0, 11 %, 3580 MiB, 210 MHz, 10701 MHz, 56.19 W",
+  "scores": [
+    {
+      "path": "int4 float32 scale",
+      "format": "int4",
+      "predicted_tokens": 301653,
+      "negative_log_likelihood": 731301.0855712891,
+      "perplexity": 11.294459822884997
+    },
+    {
+      "path": "int4 searched range",
+      "format": "int4",
+      "predicted_tokens": 301653,
+      "negative_log_likelihood": 735958.0953369141,
+      "perplexity": 11.470180012017348
+    },
+    {
+      "path": "int4 torchao",
+      "format": "int4",
+      "predicted_tokens": 301653,
+      "negative_log_likelihood": 730020.3922119141,
+      "perplexity": 11.246609884503604
+    },
+    {
+      "path": "int4 torchao HQQ",
+      "format": "int4",
+      "predicted_tokens": 301653,
+      "negative_log_likelihood": 715413.2557373047,
+      "perplexity": 10.714983606670614
+    },
+    {
+      "path": "bf16 transformers",
+      "format": "bf16",
+      "predicted_tokens": 301653,
+      "negative_log_likelihood": 666376.2393798828,
+      "perplexity": 9.10735281538771
+    }
+  ]
+}
