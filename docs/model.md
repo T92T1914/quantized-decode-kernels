@@ -120,7 +120,11 @@ For example, let a prediction of 20 microseconds hold 10 for `F`, and let the pa
 
 The rule says where the time went and not that the bandwidth model holds. When `C` is much larger than `bytes / B`, the 25 percent are mostly a part of `C`, and the bytes could take several times as long as predicted without breaking the rule. In the example they may take up to 20 microseconds, twice the prediction. The table of the timings therefore shows `C` beside every row. It marks a miss explained by the cost of a call with `c` and one that is not explained with `n`.
 
-A decode step that the record marks is explained by its launches when its time lies within 25 percent of the median time of launching it. A saving is explained by launches when one of its two steps is. Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rule for the kernels.
+A decode step waited for its launches when the record marks it and its time lies within 25 percent of the median time of launching it. A step can wait and still be no miss. A step that is a miss is explained by launches when it waited for them.
+
+Waiting makes a step longer. It makes a saving smaller when the step with fewer bytes waits, and larger when the 16 bit step does. A saving that is too small is therefore explained by launches only when the step with fewer bytes waited, and a saving that is too large only when the 16 bit step waited.
+
+Every other miss is listed as not explained, unless a further measurement gives a reason. Such a reason comes after the timing, and the results page has to say so. The tables of the steps and the savings mark a miss explained by launches with `l` and one that is not explained with `n`. [`report.py`](../src/quantized_decode_kernels/report.py) applies the rules for the kernels, the steps and the savings.
 
 ## Limits
 

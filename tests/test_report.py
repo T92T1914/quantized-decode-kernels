@@ -5,9 +5,21 @@ import itertools
 import pytest
 
 from quantized_decode_kernels.cost import BATCHES
-from quantized_decode_kernels.report import CALL, UNEXPLAINED, kernel_table, kernel_timings
+from quantized_decode_kernels.report import (
+    CALL,
+    LAUNCHES,
+    UNEXPLAINED,
+    kernel_table,
+    kernel_timings,
+    launch_table,
+    step_savings,
+    step_table,
+    step_timings,
+    tokens_table,
+)
 
 US = 1e-6
+MS = 1e-3
 SHAPES = [(2048, 8192), (8192, 2048)]
 # Every prediction is 20 us, of which 10 us are the floor.
 CALIBRATION = {
@@ -19,12 +31,12 @@ CALIBRATION = {
 }
 # With its own call the slow path would take 40 us, and the quick one 15 us.
 CALLS = {"slow": 30, "quick": 5}
-FORMATS = {"slow": "int4", "quick": "bf16"}
+FORMATS = {"slow": "int4", "middle": "int8", "quick": "bf16"}
 
 
-def samples(microseconds):
+def samples(value, unit=US):
     """Five samples out of order. Their median is neither the first, the second nor the last."""
-    return [900 * US, 0.0, microseconds * US, 1 * US, 901 * US]
+    return [900 * unit, 0.0, value * unit, unit / 10, 901 * unit]
 
 
 def timing(path, shape, batch, microseconds):
@@ -87,3 +99,124 @@ def test_a_record_of_another_calibration_is_refused():
     other["predicted_seconds"] = 21 * US
     with pytest.raises(ValueError, match="not those of this calibration"):
         kernel_timings(record(other), CALIBRATION)
+
+
+# A step is predicted at 10 ms in 4 bits, 14 ms in 8 bits and 18 ms in 16 bits.
+STEPS = {"int4": 10, "int8": 14, "bf16": 18}
+STEP_CALIBRATION = {
+    "predicted_steps": [
+        {"format": fmt, "batch": batch, "seconds": time * MS, "saved_seconds": (18 - time) * MS}
+        for (fmt, time), batch in itertools.product(STEPS.items(), BATCHES)
+    ]
+}
+
+
+def step(path, batch, milliseconds, launched=1):
+    fmt = FORMATS[path]
+    return {
+        "path": path,
+        "format": fmt,
+        "batch": batch,
+        "seconds": samples(milliseconds, MS),
+        "launched_seconds": samples(launched, MS),
+        "predicted_seconds": STEPS[fmt] * MS,
+    }
+
+
+@pytest.mark.parametrize(
+    "milliseconds, launched, reason",
+    [
+        (7.6, 1, None),
+        (12.4, 1, None),
+        (12.4, 12, None),
+        (7.4, 1, UNEXPLAINED),
+        (12.6, 1, UNEXPLAINED),
+        (12.6, 10.2, LAUNCHES),
+        (30, 24.1, LAUNCHES),
+        (30, 23.9, UNEXPLAINED),
+    ],
+)
+def test_a_step_is_explained_only_by_launches_that_took_most_of_it(milliseconds, launched, reason):
+    record = {"timings": [step("slow", 2, milliseconds, launched)]}
+    (row,) = step_timings(record, STEP_CALIBRATION)
+    assert row["measured"] == pytest.approx(milliseconds * MS)
+    assert row["launched"] == pytest.approx(launched * MS)
+    assert (row["predicted"], row["reason"]) == (10 * MS, reason)
+
+
+@pytest.mark.parametrize(
+    "low, dense, saved, reason",
+    [
+        ((10, 1), (18, 1), 8, None),
+        ((10, 1), (19.9, 1), 9.9, None),
+        ((10, 1), (20.1, 1), 10.1, UNEXPLAINED),
+        ((26, 1), (18, 1), -8, UNEXPLAINED),
+        # Too small, and the step in 4 bits waited, although it is no miss itself.
+        ((11, 10.5), (15, 1), 4, LAUNCHES),
+        ((11, 9.9), (15, 1), 4, UNEXPLAINED),
+        ((20, 11), (24, 1), 4, UNEXPLAINED),
+        ((18, 1), (22, 18.5), 4, UNEXPLAINED),
+        # Too large, and the step in 16 bits waited.
+        ((10, 1), (22, 18.5), 12, LAUNCHES),
+        ((10, 1), (22, 17.9), 12, UNEXPLAINED),
+        ((11, 10.5), (24, 1), 13, UNEXPLAINED),
+        # Both waited.
+        ((11, 10.5), (19, 18.5), 8, None),
+        ((20, 19), (24, 23), 4, LAUNCHES),
+        ((12, 11), (40, 39), 28, LAUNCHES),
+    ],
+)
+def test_a_saving_is_explained_only_by_a_wait_that_could_cause_it(low, dense, saved, reason):
+    steps = [step("slow", 4, *low), step("quick", 4, *dense)]
+    (row,) = step_savings(step_timings({"timings": steps}, STEP_CALIBRATION), STEP_CALIBRATION)
+    assert (row["path"], row["batch"]) == ("slow", 4)
+    assert row["measured"] == pytest.approx(saved * MS)
+    assert (row["predicted"], row["reason"]) == (8 * MS, reason)
+
+
+def test_the_tables_of_the_steps_hold_every_case_in_its_place():
+    times = {
+        "slow": {1: (8, 2), 2: (11, 3), 4: (13, 11), 8: (16, 4), 16: (20, 5)},
+        "middle": {1: (14, 1), 2: (15, 1), 4: (16, 1), 8: (36, 1), 16: (28, 1)},
+        "quick": {1: (16.4, 1), 2: (19, 1.5), 4: (20.2, 2), 8: (40, 2.5), 16: (32, 27)},
+    }
+    shuffled = [16, 2, 8, 1, 4]
+    timings = [step(path, b, *times[path][b]) for path, b in itertools.product(times, shuffled)]
+    steps = step_timings({"timings": timings}, STEP_CALIBRATION)
+    head = [
+        "| Path | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |",
+        "|---|---|---|---|---|---|",
+    ]
+    assert step_table(steps).splitlines() == [
+        *head,
+        "| `slow` | 8.00 (0.80) | 11.00 (1.10) | 13.00 (1.30 l) | "
+        "16.00 (1.60 n) | 20.00 (2.00 n) |",
+        "| `middle` | 14.00 (1.00) | 15.00 (1.07) | 16.00 (1.14) | "
+        "36.00 (2.57 n) | 28.00 (2.00 n) |",
+        "| `quick` | 16.40 (0.91) | 19.00 (1.06) | 20.20 (1.12) | "
+        "40.00 (2.22 n) | 32.00 (1.78 l) |",
+    ]
+    assert step_table(step_savings(steps, STEP_CALIBRATION)).splitlines() == [
+        *head,
+        "| `slow` | 8.40 (1.05) | 8.00 (1.00) | 7.20 (0.90) | 24.00 (3.00 n) | 12.00 (1.50 l) |",
+        "| `middle` | 2.40 (0.60 n) | 4.00 (1.00) | 4.20 (1.05) | 4.00 (1.00) | 4.00 (1.00) |",
+    ]
+    assert launch_table(steps).splitlines() == [
+        *head,
+        "| `slow` | 2.00 | 3.00 | 11.00 | 4.00 | 5.00 |",
+        "| `middle` | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |",
+        "| `quick` | 1.00 | 1.50 | 2.00 | 2.50 | 27.00 |",
+    ]
+    assert tokens_table(steps).splitlines() == [
+        *head,
+        "| `slow` | 125 | 182 | 308 | 500 | 800 |",
+        "| `middle` | 71 | 133 | 250 | 222 | 571 |",
+        "| `quick` | 61 | 105 | 198 | 200 | 500 |",
+    ]
+
+
+def test_steps_of_another_calibration_are_refused():
+    other = step("slow", 1, 10)
+    other["predicted_seconds"] = 11 * MS
+    with pytest.raises(ValueError, match="not those of this calibration"):
+        step_timings({"timings": [other]}, STEP_CALIBRATION)

@@ -1,6 +1,6 @@
 # Kernels
 
-Four kernels multiply a batch of `bfloat16` vectors by a quantized matrix. Each of the two weight formats in [choices.md](choices.md) has one kernel in CUDA and one in Triton. [`csrc/kernels.cu`](../csrc/kernels.cu) holds the CUDA kernels, and [`csrc/ops.cpp`](../csrc/ops.cpp) registers them as PyTorch operators. [`triton_kernels.py`](../src/quantized_decode_kernels/triton_kernels.py) holds the Triton kernels and registers them with `torch.library.triton_op`. No kernel time has been recorded.
+Four kernels multiply a batch of `bfloat16` vectors by a quantized matrix. Each of the two weight formats in [choices.md](choices.md) has one kernel in CUDA and one in Triton. [`csrc/kernels.cu`](../csrc/kernels.cu) holds the CUDA kernels, and [`csrc/ops.cpp`](../csrc/ops.cpp) registers them as PyTorch operators. [`triton_kernels.py`](../src/quantized_decode_kernels/triton_kernels.py) holds the Triton kernels and registers them with `torch.library.triton_op`. [results.md](results.md) holds the time of a call of each.
 
 | Operator in `torch.ops.quantized_decode_kernels` | Arguments after `x` | Input size |
 |---|---|---|
@@ -76,4 +76,4 @@ The tests do not cover speed or the weights of the chosen model.
 
 ## Limits
 
-The CUDA kernels never divide a row between warps. A matrix of 2048 rows therefore occupies 2048 warps, which is 16 for each of the 128 multiprocessors of an RTX 4090. Whether that is enough to use the full memory bandwidth of the card has not been measured.
+The CUDA kernels never divide a row between warps. A matrix of 2048 rows therefore occupies 2048 warps, which is 16 for each of the 128 multiprocessors of an RTX 4090. The calls of `int8 CUDA` on 2048 by 2048 take 0.97 to 1.05 times the predicted time up to batch 8 ([results.md](results.md)). About two thirds of that prediction is the launch floor, so this does not show that 2048 rows use the full memory bandwidth of the card.
