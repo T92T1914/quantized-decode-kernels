@@ -2,6 +2,18 @@
 
 All times were measured on one NVIDIA RTX 4090 under Windows. They say nothing about another card or operating system.
 
+<picture>
+<source media="(max-width: 700px)" srcset="figures/times-narrow.svg">
+<img src="figures/times-wide.svg" alt="Measured time over predicted time for six paths. The perplexity, the quality cost, is 11.335 for the three int4 paths, 9.126 and 9.127 for int8 CUDA and int8 Triton, and 9.106 in 16 bits. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
+</picture>
+
+The figure shows the median of every kernel call and decode step below, divided by its prediction, beside the [perplexity](perplexity.md#result) of each path. `scripts/draw_figure.py` draws it from the records with matplotlib and the static faces of Inter 4.001, and [its receipt](figures/times.json) holds the hashes of what went into it:
+
+```
+pip install -e ".[figure]"
+python scripts/draw_figure.py --fonts <folder of the Inter faces>
+```
+
 ## Time of one call
 
 `scripts/time_kernels.py` ran on December 24, 2026 by the protocol of [model.md](model.md#timing-the-kernels). The record is [kernels-20261224.json](../results/kernels-20261224.json), and its predictions come from the [calibration record](../results/bandwidth-20261224.json), which was committed first. The card was at 1 percent load before the run.

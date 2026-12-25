@@ -152,3 +152,13 @@ def launch_table(steps: list[dict]) -> str:
 def tokens_table(steps: list[dict]) -> str:
     """Tokens per second over all rows of the batch."""
     return _by_batch(steps, lambda r: f"{r['batch'] / r['measured']:,.0f}")
+
+
+def ratio_points(kernels: list[dict], steps: list[dict]) -> dict:
+    """The measured time over the predicted time of every kernel call and decode step, by path."""
+    points = {}
+    for kind, rows in (("calls", kernels), ("steps", steps)):
+        for row in rows:
+            entry = points.setdefault(row["path"], {"calls": [], "steps": []})
+            entry[kind].append(row["measured"] / row["predicted"])
+    return points

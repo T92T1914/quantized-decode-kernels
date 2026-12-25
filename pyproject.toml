@@ -21,6 +21,7 @@ cuda = [
     "ninja==1.13.2",
 ]
 test = ["pytest>=9,<10", "transformers==5.27.1"]
+figure = ["matplotlib==3.11.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
