@@ -36,7 +36,7 @@ def test_the_figure_holds_the_medians_of_the_records_over_their_predictions(rece
         for path, expected in ratios.items():
             assert len(expected) == count
             assert drawn[path][kind] == pytest.approx(expected, abs=1e-4)
-    record = json.loads((ROOT / "results" / "perplexity-20261224.json").read_text("utf-8"))
+    record = json.loads((ROOT / "results" / "perplexity-20261225.json").read_text("utf-8"))
     for s in record["scores"]:
         mean = s["negative_log_likelihood"] / s["predicted_tokens"]
         assert drawn[s["path"]]["perplexity"] == pytest.approx(math.exp(mean), abs=1e-3)

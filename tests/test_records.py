@@ -46,18 +46,18 @@ def test_a_calibration_record_follows_from_its_samples(file, monkeypatch):
 
 
 def test_the_document_holds_the_recorded_perplexities():
-    recorded, compared = (
-        json.loads((RESULTS / f"{name}-20261224.json").read_text(encoding="utf-8"))
-        for name in ("perplexity", "int4-comparison")
+    recorded, earlier, compared = (
+        json.loads((RESULTS / f"{name}.json").read_text(encoding="utf-8"))
+        for name in ("perplexity-20261225", "perplexity-20261224", "int4-comparison-20261224")
     )
-    assert len({s["path"] for s in recorded["scores"]}) == 6
-    assert len({s["path"] for s in compared["scores"]}) == 5
-    for s in recorded["scores"] + compared["scores"]:
+    for record, paths in ((recorded, 6), (earlier, 6), (compared, 5)):
+        assert len({s["path"] for s in record["scores"]}) == len(record["scores"]) == paths
+    for s in recorded["scores"] + earlier["scores"] + compared["scores"]:
         mean = s["negative_log_likelihood"] / s["predicted_tokens"]
         assert s["perplexity"] == pytest.approx(math.exp(mean), rel=1e-12)
     page = (ROOT / "docs" / "perplexity.md").read_text(encoding="utf-8")
     assert perplexity.table(recorded) in page
-    assert perplexity.comparison_table(recorded, compared) in page
+    assert perplexity.comparison_table(recorded, earlier, compared) in page
 
 
 def test_the_results_page_holds_the_recorded_kernel_times():
