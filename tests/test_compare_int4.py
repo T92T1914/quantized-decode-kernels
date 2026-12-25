@@ -39,7 +39,7 @@ def test_a_float32_scale_leaves_only_the_rounding_to_a_step(script):
 def test_a_searched_range_never_raises_the_squared_error_of_a_group(script, monkeypatch):
     dense = torch.randn(64, 2 * GROUP, generator=torch.Generator().manual_seed(4))
     dense[0, :GROUP] = 0.5
-    full = dequantize(quantize_int4(dense))
+    full = dequantize(script.min_max(dense))
 
     def errors(rebuilt):
         return (rebuilt - dense).reshape(-1, GROUP).square().sum(-1)
@@ -48,7 +48,7 @@ def test_a_searched_range_never_raises_the_squared_error_of_a_group(script, monk
     assert (errors(searched) <= errors(full)).all()
     assert errors(searched).sum() < 0.95 * errors(full).sum()
     assert max(len(group.unique()) for group in searched.reshape(-1, GROUP)) <= 16
-    # Without a cut it is the quantizer of this project.
+    # Without a cut it is the rule of minimum and maximum.
     monkeypatch.setattr(script, "CUTS", [0.0])
     assert torch.equal(script.searched_range(dense), full)
 
@@ -95,13 +95,18 @@ def test_torchao_fills_the_format_in_the_replaced_layers_only(script, folder, na
         groups, dense = rebuilt.reshape(-1, GROUP), given[place]
         # One group has at most 16 weights, as in the format, and stays close to what was given.
         assert max(len(group.unique()) for group in groups) <= 16
-        ours = quantize_int4(dense)
+        rules = {"int4 torchao HQQ": quantize_int4, "int4 torchao": script.min_max}
+        ours = rules.pop(name)(dense)
+        (other,) = rules.values()
         step = ours.scale.float().reshape(-1, 1)
         error = (rebuilt - dense).reshape(-1, GROUP).abs() / step
         assert error.mean() < 0.3
-        same = ((rebuilt - dequantize(ours)).reshape(-1, GROUP).abs() < 0.1 * step).float().mean()
-        # HQQ moves the offset of a group, and the other choice is that of this project.
-        assert (same < 0.9) if name.endswith("HQQ") else (same > 0.95)
+
+        def same(filled):
+            return ((rebuilt - dequantize(filled)).reshape(-1, GROUP).abs() < 0.1 * step).float()
+
+        # Each choice of torchao is one rule here, and the two rules differ.
+        assert same(ours).mean() > 0.95 > 0.9 > same(other(dense)).mean()
 
 
 @pytest.mark.parametrize("folder", [torch.bfloat16], indirect=True)
