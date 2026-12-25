@@ -29,13 +29,15 @@ Each cell holds the median time of a call in microseconds and, in brackets, its 
 | `bf16 matmul` | 8192 by 2048 | 16.1 | 49.7 (1.00) | 51.3 (1.04) | 51.0 (1.03) | 50.6 (1.02) | 51.3 (1.03) |
 | `bf16 matmul` | 2048 by 8192 | 16.1 | 50.8 (1.03) | 60.8 (1.23) | 60.7 (1.23) | 61.0 (1.23) | 60.8 (1.22) |
 
-Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained.
+Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained. Four of the 8 belong to `int4 Triton` and rest on a smallest call that had not settled.
 
 The CUDA kernels lie within 21 percent of the prediction up to batch 4, and `int8 CUDA` within 8 percent up to batch 8. `int4 CUDA` takes 1.5 to 1.8 times as long as predicted at batch 8 and 2.0 to 3.0 times at batch 16, and `int8 CUDA` takes 1.35 to 1.43 times as long at batch 16. The model leaves out arithmetic and [says](model.md#bytes-moved) that it may predict too short a time at large batches. No measurement here shows that arithmetic is the reason, so these misses count as not explained.
 
 The 4 bit kernel of PyTorch, `int4 torch`, takes up to 6 percent less time than `int4 CUDA` at batch 1 and 12 to 46 percent less from batch 4 on. At 8192 by 2048 and batch 16 it takes 34.2 microseconds, against 62.6.
 
-The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The reason is not known. The four misses of `int4 Triton` that the rule marks with `c` are weak evidence. The smallest call of that path took 164.3 microseconds, longer than its calls on 2048 by 2048, so the time of a small call is not a fixed cost for it.
+The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The reason is not known.
+
+The four misses of `int4 Triton` that the rule marks with `c` should not be read as explained. The time of the smallest call of that path fell while it was being measured. Its first 36 samples took 136 to 188 microseconds and its last 14 took 71 to 101. The median of 164.3 therefore describes the earlier samples only. The rule would need a cost of a call of at least 139.9 microseconds to explain any of the four. With the median of the last 14 samples, 75.0, it explains none of them and one other miss of the path, 2048 by 2048 at batch 2. On each of the other five paths the median of the last 14 samples lies within 0.2 microseconds of the median of all 50. The cause of the fall was not recorded.
 
 At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
 
