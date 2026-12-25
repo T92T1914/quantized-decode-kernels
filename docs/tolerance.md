@@ -4,7 +4,7 @@ Two bounds are used in the tests. The first covers what quantization does to a w
 
 ## Quantization of one weight
 
-The 4 bit format stores the scale `s` and the offset `b` of a group in `bfloat16`, so the stored values `s'` and `b'` differ from the exact ones. A weight inside the stored range `b'` to `b' + 15 s'` is rounded to the nearest step and lies within `s' / 2` of its value. A weight outside that range is clipped to the nearest end. Without rounding the range has the width of the group, `t - l` for its smallest weight `l` and its largest `t`. It starts at the [offset](choices.md#the-offset) `b`, so the smallest or the largest weight can lie outside it by `|b - l|`. Rounding moves the ends by at most `2^-8 |b|` at the bottom and `2^-8 (|b| + (t - l))` at the top. Writing `m = |b| + (t - l)`, the error of any weight is at most
+The 4 bit format stores the scale `s` and the offset `b` of a group in `bfloat16`, so the stored values `s'` and `b'` differ from the float32 numbers that the quantizer rounds. A weight inside the stored range `b'` to `b' + 15 s'` is rounded to the nearest step and lies within `s' / 2` of its value. A weight outside that range is clipped to the nearest end. Without rounding the range has the width of the group, `t - l` for its smallest weight `l` and its largest `t`. It starts at the [offset](choices.md#the-offset) `b`, so the smallest or the largest weight can lie outside it by `|b - l|`. Rounding moves the ends by at most `2^-8 |b|` at the bottom and `2^-8 (|b| + (t - l))` at the top. Writing `m = |b| + (t - l)`, the error of any weight is at most
 
 ```
 max(s' / 2, |b - l| + 2^-8 m) + 8 * 2^-24 * m

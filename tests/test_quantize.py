@@ -24,7 +24,17 @@ def matrices():
     special[1] = 0.3  # every group constant
     special[2, 5] = 40.0  # one outlier
     wide = normal * 250  # errors that the solver of HQQ leaves out in part
-    return {"normal": normal, "shifted": shifted, "special": special, "wide": wide}
+    checkpoint = normal.to(torch.bfloat16).float()  # the type that the weights of the model have
+    return {
+        "normal": normal,
+        "shifted": shifted,
+        "special": special,
+        "wide": wide,
+        "checkpoint": checkpoint,
+    }
+
+
+NAMES = list(matrices())
 
 
 def published_offset(group):
@@ -53,7 +63,7 @@ def published_offsets(w):
     return torch.tensor([[published_offset(g) for g in row] for row in groups]).double()
 
 
-@pytest.mark.parametrize("name", ["normal", "shifted", "special", "wide"])
+@pytest.mark.parametrize("name", NAMES)
 def test_the_offset_of_a_group_is_that_of_the_published_solver(name):
     w = matrices()[name]
     groups = groups_of(w)
@@ -70,13 +80,16 @@ def test_the_offset_of_a_group_does_not_depend_on_the_others():
     assert torch.equal(alone.offset[0, 0], whole.offset[2, 1])
 
 
-@pytest.mark.parametrize("name", ["normal", "shifted", "special", "wide"])
+@pytest.mark.parametrize("name", NAMES)
 def test_int4_round_trip_is_inside_the_derived_bound(name):
     w = matrices()[name]
     q = quantize_int4(w)
     groups = w.reshape(w.shape[0], -1, GROUP).double()
     low, high = groups.amin(-1), groups.amax(-1)
-    offset = published_offsets(w)
+    # The test above holds this offset to the published solver.
+    float32 = groups_of(w)
+    low32, high32 = float32.amin(-1), float32.amax(-1)
+    offset = hqq_offset(float32, low32, (high32 - low32) / 15).double()
     size = offset.abs() + (high - low)
     # The largest step a correct quantizer can store, from the weights and not from q.
     half = (high - low) / 15 * (1 + BFLOAT16_UNIT) / 2

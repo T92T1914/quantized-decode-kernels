@@ -10,7 +10,13 @@ from conftest import LAYERS, VOCABULARY, Dense, load_script
 
 from quantized_decode_kernels import perplexity
 from quantized_decode_kernels.decoder import ATTENTION, MLP, Decoder
-from quantized_decode_kernels.quantize import GROUP, dequantize, quantize_int4
+from quantized_decode_kernels.quantize import (
+    GROUP,
+    dequantize,
+    groups_of,
+    hqq_offset,
+    quantize_int4,
+)
 
 needs_card = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA card")
 
@@ -67,6 +73,24 @@ def test_the_model_of_transformers_scores_like_the_decoder(script, folder, text)
     expected = perplexity.score(Decoder(folder, Dense(), "cpu"), text, 8)
     assert score["predicted_tokens"] == expected["predicted_tokens"]
     assert score["perplexity"] == pytest.approx(expected["perplexity"], rel=1e-4)
+
+
+def test_the_solver_of_torchao_finds_the_same_offsets_in_float32():
+    primitives = pytest.importorskip("torchao.quantization.quant_primitives")
+    dense = torch.randn(64, 8 * GROUP, generator=torch.Generator().manual_seed(4)) / 8
+    dense = dense.to(torch.bfloat16).float()
+    # On the CPU it computes in float32. It returns the value of the integer 8.
+    _, step, middle, _ = primitives._choose_qparams_and_quantize_affine_hqq(
+        dense, nbits=4, group_size=GROUP, compute_dtype=torch.float32, device="cpu"
+    )
+    expected = (middle - 8 * step).reshape(64, 8)
+    groups = groups_of(dense)
+    low = groups.amin(-1)
+    scale = (groups.amax(-1) - low) / 15
+    distance = (hqq_offset(groups, low, scale) - expected).abs() / scale
+    # A first offset or a weight halfway between two steps may round either way.
+    assert (distance < 1e-4).float().mean() > 0.98
+    assert distance.max() < 1
 
 
 def weights_of(model):

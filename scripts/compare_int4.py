@@ -112,6 +112,9 @@ class OfTransformers:
 
 
 COMPARED = {
+    "int4 min max": Compared(
+        "int4", lambda f, d: Decoder(f, InFloat32(lambda dense: dequantize(min_max(dense))), d)
+    ),
     "int4 float32 scale": Compared("int4", lambda f, d: Decoder(f, InFloat32(float32_scale), d)),
     "int4 searched range": Compared("int4", lambda f, d: Decoder(f, InFloat32(searched_range), d)),
     "int4 torchao": Compared("int4", lambda f, d: OfTransformers(f, d, "tinygemm")),
