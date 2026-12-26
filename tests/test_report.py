@@ -357,7 +357,7 @@ def test_a_miss_explained_by_the_card_has_its_own_mark():
 
 def test_the_table_of_the_fit_sets_a_timing_beside_the_sum_of_its_parts():
     # The parts add up to 30 + 50 us, or to 30 + 10 us where the work is shorter than reading.
-    times = {1: 80, 2: 20, 4: 120, 8: 99, 16: 24}
+    times = {1: 80, 2: 20, 4: 120, 8: 96, 16: 44}
     timings = [timing("slow", s, b, times[b]) for s in reversed(SHAPES) for b in reversed(BATCHES)]
     rows = kernel_timings(record(*timings), CALIBRATION)
     long = explain_with_parts(rows, card_parts(parts_record(30, 300, 50, BATCHES)), CALIBRATION)
@@ -365,8 +365,11 @@ def test_the_table_of_the_fit_sets_a_timing_beside_the_sum_of_its_parts():
     assert fit_table(long, SHAPES).splitlines() == [
         "| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |",
         "|---|---|---|---|---|---|---|",
-        "| `slow` | 2048 by 8192 | 1.00 w | 0.25 | 1.50 n | 1.24 w | 0.30 |",
-        "| `slow` | 8192 by 2048 | 1.00 w | 0.25 | 1.50 n | 1.24 w | 0.30 |",
+        "| `slow` | 2048 by 8192 | 1.00 w | 0.25 | 1.50 n | 1.20 w | 0.55 n |",
+        "| `slow` | 8192 by 2048 | 1.00 w | 0.25 | 1.50 n | 1.20 w | 0.55 n |",
     ]
     short = explain_with_parts(rows, card_parts(parts_record(30, 300, 5, BATCHES)), CALIBRATION)
     assert [r["from_parts"] for r in short] == [pytest.approx(40 * US)] * len(rows)
+    assert fit_table(short, SHAPES).splitlines()[2] == (
+        "| `slow` | 2048 by 8192 | 2.00 n | 0.50 | 3.00 n | 2.40 n | 1.10 c |"
+    )

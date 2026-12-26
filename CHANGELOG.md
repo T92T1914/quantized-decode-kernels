@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-A run of December 26, 2026 took every kernel call apart ([results.md](docs/results.md), The parts of a call). It gives a reason for 26 of the 38 kernel timings that 0.1.0 left without one and for the 4 whose reason rested on an unsettled call. The Triton kernels are slow because a launch takes about 60 microseconds and the work on the card 22 to 219. The bandwidth of device memory is not the reason. The other 12 timings are still not explained. The run could not measure the work of the short CUDA and `torch` calls, because many of its samples contain extra time that does not come from the calls.
+A run of December 26, 2026 took the kernel calls apart ([results.md](docs/results.md), The parts of a call). It gives a reason for 26 of the 38 kernel timings that 0.1.0 left without one and for the 4 whose reason rested on an unsettled call. A call of a Triton kernel spends about 60 microseconds on its launch and 22 to 219 on work on the card, and the bandwidth of device memory does not limit it. Why the launch and the work take that long is not settled. The other 12 timings are still not explained. The run could not measure the work of the CUDA, `torch` and 16 bit calls on the card, because many of its samples contain extra time of unknown cause.
 
 ## 0.1.0, December 25, 2026
 

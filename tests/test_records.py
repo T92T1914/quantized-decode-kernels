@@ -179,7 +179,7 @@ def test_the_record_of_the_parts_holds_every_case_and_the_count_of_the_model(spl
 
 
 def test_the_results_page_marks_every_miss_by_its_parts(split, section):
-    record, parts, first, rows, _ = split
+    record, parts, first, rows, calibration = split
     for table in (fit_table(rows), card_table(parts), split_table(record, parts)):
         assert table in section
     reasons = Counter(row["reason"] for row in rows)
@@ -189,6 +189,10 @@ def test_the_results_page_marks_every_miss_by_its_parts(split, section):
         f"{reasons[CALL]} by the cost of a call and {reasons[UNEXPLAINED]} are not explained."
     ) in section
     assert {r["path"] for r in rows if r["reason"] == CARD} == {"int4 Triton", "int8 Triton"}
+    assert f"All {reasons[CARD]} belong to the Triton kernels." in section
+    before = record["gpu_query_before"].splitlines()[-1].split(", ")
+    assert f"The card was at {before[3].split()[0]} percent load before the run" in section
+    assert f"at a clock of {before[5]}." in section
     both = [(a["path"], a["reason"], b["reason"]) for a, b in zip(first, rows, strict=True)]
     assert both.count(("int4 Triton", CALL, CARD)) == 4
     found = sum(a == UNEXPLAINED and b != UNEXPLAINED for _, a, b in both)
@@ -203,6 +207,24 @@ def test_the_results_page_marks_every_miss_by_its_parts(split, section):
         f"and moved from `n` to `c` because its smallest call took {1e6 * new['smallest_call']:.1f}"
         f" microseconds here and {1e6 * old['smallest_call']:.1f} on December 24."
     ) in section
+    (outside,) = [
+        r
+        for r in rows
+        if r["path"] == "int8 CUDA" and r["rows"] == r["cols"] and r["batch"] == 16
+    ]
+    assert outside["reason"] == UNEXPLAINED
+    ratio = outside["measured"] / outside["from_parts"]
+    assert f"has {ratio:.4f}, just outside the limit, and keeps `n`." in section
+    (near,) = [
+        r
+        for r in rows
+        if r["path"] == "int4 Triton" and r["rows"] == r["cols"] and r["batch"] == 2
+    ]
+    assert near["reason"] == CARD
+    # With this cost of a call the timing would fit without the work on the card.
+    needed = near["measured"] / 1.25 - near["predicted"] + calibration["launch_floor_seconds"]
+    longer = 100 * (needed / near["smallest_call"] - 1)
+    assert f"the mark `c` if its smallest call took {longer:.0f} percent longer." in section
     page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
     assert f"A later run gives a reason for {found} of the 38 and for these four." in page
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -235,6 +257,24 @@ def test_the_results_page_says_why_the_triton_kernels_are_slow(split, section):
     assert f"The work takes {min(ratios):.2f} to {max(ratios):.2f} times as long" in section
     close = sum(abs(r["measured"] / r["from_parts"] - 1) < 0.06 for r in of_triton(rows))
     assert f"come within 6 percent of {close} of the {len(triton)} Triton timings." in section
+    square = [p for p in triton if p["rows"] == p["cols"]]
+    share = [100 * p["smallest_call"] / (p["smallest_call"] + p["from_cache"]) for p in square]
+    assert (
+        f"On 2048 by 2048 the cost of a call is {min(share):.0f} to {max(share):.0f} percent"
+    ) in section
+    work = {
+        (p["path"], p["rows"], p["cols"], p["batch"]): (p["from_cache"], p["read"]) for p in triton
+    }
+    shorter = []
+    for (*layer, batch), (two, count) in work.items():
+        if batch == 2:
+            four, same = work[*layer, 4]
+            assert count == same
+            shorter.append(100 * (1 - two / four))
+    assert f"is {min(shorter):.0f} to {max(shorter):.0f} percent shorter on every" in section
+    cuda = [p for p in parts if p["path"].endswith("CUDA")]
+    assert not any(p["reads_explain"] for p in cuda)
+    assert f"None of the {len(cuda)} CUDA cases lies within 25 percent of the count" in section
     apart = [p for p in triton if not p["reads_explain"]]
     assert {(p["rows"], p["cols"], p["batch"]) for p in apart} == {(2048, 2048, 2)}
     assert f"For {len(triton) - len(apart)} of the {len(triton)} Triton cases" in section
@@ -265,15 +305,26 @@ def test_the_results_page_describes_the_triton_timing_without_a_reason(split, se
     ) in section
     (call,) = [c for c in record["smallest_calls"] if c["path"] == "int4 Triton"]
     windows = [1e6 * s for s in call["window_medians"]["finished_seconds"]]
-    assert f"fell from {windows[0]:.1f} to {windows[2]:.1f} microseconds" in section
+    fall = f"from {windows[0]:.1f} to {windows[2]:.1f} microseconds"
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    assert f"fell {fall}" in section and f"began with a smaller fall, {fall}." in page
     assert max(windows[3:]) < 85
+    (call,) = [c for c in record["smallest_calls"] if c["path"] == "int8 Triton"]
+    windows = [1e6 * s for s in call["window_medians"]["finished_seconds"]]
+    assert (
+        f"had {sum(w > 85 for w in windows)} of {len(windows)} windows above 85, the highest at "
+        f"{max(windows):.0f}."
+    ) in section
 
 
 def test_the_results_page_says_what_the_events_could_not_measure(split, section):
     record, parts, first, rows, calibration = split
     others = [p for p in parts if not p["path"].endswith("Triton")]
-    negative = sum(p["from_cache"] < 0 for p in others)
-    assert f"it is negative in {negative} of the {len(others)} cases." in section
+    cached, memory = (sum(p[k] < 0 for p in others) for k in ("from_cache", "from_memory"))
+    assert (
+        f"With cached weights it is negative in {cached} of the {len(others)} cases, and with "
+        f"weights in device memory in {memory}."
+    ) in section
 
     def extra(cases):
         """Microseconds of each sample beyond the shortest of its case, over all its calls."""
@@ -282,12 +333,28 @@ def test_the_results_page_says_what_the_events_could_not_measure(split, section)
             yield from (20 * 1e6 * (s - least) for s in c["card_seconds"])
 
     every = list(extra(record["smallest_calls"] + record["card"]))
-    smallest = list(extra(record["smallest_calls"]))
     assert (
         f"Of all {len(every):,} samples, {sum(e > 100 for e in every):,} took over 100 "
         "microseconds longer than the shortest sample of their case, and the largest difference "
-        f"was {round(max(every), -2):,.0f}. Among the samples of the smallest calls it was "
-        f"{sum(e > 100 for e in smallest)} of {len(smallest)}."
+        f"was {round(max(every), -2):,.0f}."
+    ) in section
+    counts, above = {}, {}
+    for wanted in (True, False):
+        calls = [c for c in record["smallest_calls"] if c["path"].endswith("Triton") is wanted]
+        found = list(extra(calls))
+        counts[wanted] = sum(e > 100 for e in found), len(found)
+        above[wanted] = [
+            1e6 * (statistics.median(c["card_seconds"]) - min(c["card_seconds"])) for c in calls
+        ]
+    assert (
+        "On the CUDA, `torch` and 16 bit paths {} of their {} samples contain such a difference, "
+        "and the median that is subtracted lies {:.0f} to {:.0f} microseconds above the shortest "
+        "sample.".format(*counts[False], min(above[False]), max(above[False]))
+    ) in section
+    assert (
+        "On the Triton paths it is {} of {} samples and at most {:.1f} microseconds.".format(
+            *counts[True], max(above[True])
+        )
     ) in section
     triton, other = (
         statistics.median(
@@ -298,7 +365,7 @@ def test_the_results_page_says_what_the_events_could_not_measure(split, section)
         for wanted in (True, False)
     )
     assert (
-        f"is {triton:.0f} microseconds for the Triton paths and {other:.0f} for the others"
+        f"is {triton:.0f} for the Triton paths and {other:.0f} for the others"
     ) in section
 
     def shortest(cases):
@@ -310,7 +377,7 @@ def test_the_results_page_says_what_the_events_could_not_measure(split, section)
         for a, b in zip(of_triton(least), of_triton(parts), strict=True)
         for weights in ("from_cache", "from_memory")
     )
-    assert f"their work changes by at most {100 * change:.0f} percent" in section
+    assert f"the work of the Triton calls changes by at most {100 * change:.0f} percent" in section
     marked = explain_with_parts(first, least, calibration)
     assert [r["reason"] for r in of_triton(marked)] == [r["reason"] for r in of_triton(rows)]
     left = [
@@ -322,12 +389,23 @@ def test_the_results_page_says_what_the_events_could_not_measure(split, section)
     assert f"The {len(left)} misses of `int4 CUDA`, `int8 CUDA` and `int4 torch`" in section
     found = sum(reason == CARD for _, reason in left)
     assert f"With the shortest samples {found} of them would be explained by work" in section
-    whole = []
+
+
+def test_the_results_page_says_how_well_the_parts_add_up(split, section):
+    record, parts, _, _, _ = split
+    short = {}
     for t in record["split_calls"]:
-        if t["path"].endswith("Triton"):
-            key = {"cache": "from_cache", "device memory": "from_memory"}[t["weights"]]
-            case = ("path", "rows", "cols", "batch")
-            (part,) = [p for p in parts if all(p[k] == t[k] for k in case)]
-            total = part["smallest_call"] + part[key]
-            whole.append(abs(total / statistics.median(t["finished_seconds"]) - 1))
-    assert len(whole) == 4 and 0.06 < max(whole) < 0.07
+        key = {"cache": "from_cache", "device memory": "from_memory"}[t["weights"]]
+        case = ("path", "rows", "cols", "batch")
+        (part,) = [p for p in parts if all(p[k] == t[k] for k in case)]
+        total = part["smallest_call"] + part[key]
+        missing = 100 * (1 - total / statistics.median(t["finished_seconds"]))
+        short.setdefault(t["path"], []).append(missing)
+    triton = short.pop("int4 Triton") + short.pop("int8 Triton")
+    assert max(map(abs, triton)) < 7 and max(map(abs, short.pop("int4 CUDA"))) < 7
+    assert "On the Triton paths the sum lies within 7 percent of the whole call." in section
+    left = sum(short.values(), [])
+    assert len(short) == 3
+    assert (
+        f"On the other three paths it is {min(left):.0f} to {max(left):.0f} percent too small."
+    ) in section
