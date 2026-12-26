@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+A run of December 26, 2026 took the kernel calls apart ([results.md](docs/results.md), The parts of a call). It gives a reason for 26 of the 38 kernel timings that 0.1.0 left without one and for the 4 whose reason rested on an unsettled call. A call of a Triton kernel spends about 60 microseconds on its launch and 22 to 219 on work on the card, and the bandwidth of device memory does not limit it. Why the launch and the work take that long is not settled. The other 12 timings are still not explained. The run could not measure the work of the CUDA, `torch` and 16 bit calls on the card, because many of its samples contain extra time of unknown cause.
+
 ## 0.1.0, December 25, 2026
 
 The first version. It holds the kernels, the decoder, the bandwidth model with its predictions, and the first measured times and perplexities. Every time and score comes from one NVIDIA RTX 4090 under Windows.
