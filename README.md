@@ -4,6 +4,8 @@ Weight only 4 bit and 8 bit matrix kernels for the decode step of a small open t
 
 As of December 25, 2026, the repository holds the [choice of model, text and formats](docs/choices.md), the reference quantizers and the float32 product they define, the [error bounds](docs/tolerance.md) a kernel is held to, the [bandwidth model](docs/model.md), the [CUDA and Triton kernels](docs/kernels.md) for both weight formats, tested against the float32 product on the card, and the [decoder](docs/decoder.md) that runs the model with any of them. It also holds a script for the [perplexity](docs/perplexity.md) of the model in 16 bits and with each kernel. The card's copy bandwidth has been measured, and [its record](results/bandwidth-20261224.json) holds every prediction in seconds. The [perplexity of the model on every path](docs/perplexity.md#result) has been recorded. The [time of each kernel and of a decode step](docs/results.md) stands beside its prediction.
 
+[CHANGELOG.md](CHANGELOG.md) lists what version 0.1.0 measures and what it leaves unexplained.
+
 <picture>
 <source media="(max-width: 700px)" srcset="docs/figures/times-narrow.svg">
 <img src="docs/figures/times-wide.svg" alt="Measured time over predicted time for six paths. The perplexity, the quality cost, is 10.708, 10.710 and 10.706 for int4 CUDA, int4 Triton and int4 torch, 9.126 and 9.127 for int8 CUDA and int8 Triton, and 9.106 in 16 bits. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
