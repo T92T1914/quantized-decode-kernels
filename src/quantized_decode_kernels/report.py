@@ -89,15 +89,33 @@ def explain_with_parts(rows: list[dict], parts: list[dict], calibration: dict) -
     for r in rows:
         part = measured_parts[tuple(r[key] for key in case)]
         reading, call = r["predicted"] - floor, part["smallest_call"]
+        fitted = call + max(part["from_cache"], reading)
         reason = None
         if is_miss(r["measured"], r["predicted"]):
-            longer = max(part["from_cache"], reading)
-            if not part["settled"] or is_miss(r["measured"], call + longer):
+            if not part["settled"] or is_miss(r["measured"], fitted):
                 reason = UNEXPLAINED
             else:
                 reason = CARD if is_miss(r["measured"], call + reading) else CALL
-        explained.append({**r, "smallest_call": call, "reason": reason})
+        explained.append({**r, "smallest_call": call, "from_parts": fitted, "reason": reason})
     return explained
+
+
+def fit_table(rows: list[dict], shapes=SHAPES) -> str:
+    """The measured time over the time that the parts add up to, as Markdown.
+
+    A miss of the prediction carries the mark of explain_with_parts.
+    """
+    head = ["Path", "Rows by columns", *(f"Batch {b}" for b in BATCHES)]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    cells = {}
+    for r in rows:
+        ratio = f"{r['measured'] / r['from_parts']:.2f}"
+        cells[r["path"], r["rows"], r["cols"], r["batch"]] = ratio + MARKS[r["reason"]]
+    for path in dict.fromkeys(r["path"] for r in rows):
+        for height, width in shapes:
+            row = " | ".join(cells[path, height, width, b] for b in BATCHES)
+            lines.append(f"| `{path}` | {height} by {width} | {row} |")
+    return "\n".join(lines)
 
 
 def card_table(parts: list[dict], work="from_cache", over="read", shapes=SHAPES) -> str:
