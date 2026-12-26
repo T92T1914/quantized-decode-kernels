@@ -20,7 +20,7 @@ OUT = ROOT / "docs" / "figures"
 RECEIPT = OUT / "times.json"
 KERNELS = "results/kernels-20261224.json"
 DECODE = "results/decode-20261224.json"
-PERPLEXITY = "results/perplexity-20261224.json"
+PERPLEXITY = "results/perplexity-20261225.json"
 SOURCES = (
     KERNELS,
     DECODE,

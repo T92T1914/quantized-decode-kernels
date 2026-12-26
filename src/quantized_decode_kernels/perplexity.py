@@ -45,12 +45,23 @@ def table(record: dict) -> str:
     return "\n".join(lines)
 
 
-def comparison_table(recorded: dict, compared: dict) -> str:
-    """The 4 bit scores of both records beside the 16 bit score of the code that ran each."""
-    scores = {s["path"]: s["perplexity"] for r in (recorded, compared) for s in r["scores"]}
+def comparison_table(recorded: dict, earlier: dict, compared: dict) -> str:
+    """The 4 bit scores of the records beside the 16 bit score of the code that ran each.
+
+    `earlier` holds the paths with the rule of minimum and maximum. Its 16 bit score has to be that
+    of `recorded`, because both rows of the decoder are set beside one number.
+    """
+    scores, before = (
+        {s["path"]: s["perplexity"] for r in records for s in r["scores"]}
+        for records in ((recorded, compared), (earlier,))
+    )
+    if scores["bf16 matmul"] != before["bf16 matmul"]:
+        raise ValueError("the two runs of the decoder differ in 16 bits")
+    scores["int4 min max"] = before["int4 CUDA"]
     lines = ["| Weights | Perplexity | In 16 bits | Rise |", "|---|---|---|---|"]
     for name, baseline in [
         ("int4 CUDA", "bf16 matmul"),
+        ("int4 min max", "bf16 matmul"),
         ("int4 float32 scale", "bf16 matmul"),
         ("int4 searched range", "bf16 matmul"),
         ("int4 torchao", "bf16 transformers"),

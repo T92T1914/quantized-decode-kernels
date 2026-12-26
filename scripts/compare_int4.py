@@ -16,7 +16,12 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT / "scripts")]
 import measure_perplexity  # noqa: E402
 
 from quantized_decode_kernels.decoder import ATTENTION, MLP, Decoder  # noqa: E402
-from quantized_decode_kernels.quantize import GROUP, dequantize, quantize_int4  # noqa: E402
+from quantized_decode_kernels.quantize import (  # noqa: E402
+    GROUP,
+    dequantize,
+    fill_int4,
+    groups_of,
+)
 
 
 # The parts of a group's range that `searched_range` cuts off at each end.
@@ -28,16 +33,23 @@ class Compared(NamedTuple):
     load: Callable  # from the model folder and the device to what perplexity.score takes
 
 
+def min_max(dense, stored=torch.bfloat16):
+    """The 4 bit format by the rule of minimum and maximum, which this project used before HQQ."""
+    groups = groups_of(dense)
+    low, high = groups.amin(-1), groups.amax(-1)
+    return fill_int4(dense, (high - low) / 15, low, stored)
+
+
 def float32_scale(dense):
-    """The weights of the quantizer of this project when it does not round scale and offset."""
-    return dequantize(quantize_int4(dense, stored=torch.float32))
+    """The weights of that rule when the scale and the offset are not rounded."""
+    return dequantize(min_max(dense, stored=torch.float32))
 
 
 def searched_range(dense):
     """The weights of the 4 bit format when each group takes the range of least squared error.
 
-    The quantizer of this project spans a group from its minimum to its maximum. A narrower range
-    has smaller steps and moves the weights outside it to its ends.
+    The rule of minimum and maximum spans the whole group. A narrower range has smaller steps and
+    moves the weights outside it to its ends.
     """
     groups = dense.float().reshape(-1, GROUP)
     low, high = groups.amin(-1, keepdim=True), groups.amax(-1, keepdim=True)
@@ -100,6 +112,9 @@ class OfTransformers:
 
 
 COMPARED = {
+    "int4 min max": Compared(
+        "int4", lambda f, d: Decoder(f, InFloat32(lambda dense: dequantize(min_max(dense))), d)
+    ),
     "int4 float32 scale": Compared("int4", lambda f, d: Decoder(f, InFloat32(float32_scale), d)),
     "int4 searched range": Compared("int4", lambda f, d: Decoder(f, InFloat32(searched_range), d)),
     "int4 torchao": Compared("int4", lambda f, d: OfTransformers(f, d, "tinygemm")),

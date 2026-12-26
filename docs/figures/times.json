@@ -8,21 +8,21 @@
  "sources": {
   "results/kernels-20261224.json": "c79323e97e7982ba02f59ae9320ef006117436dea3d1db4a250059c41ab91880",
   "results/decode-20261224.json": "119ad7dc623221221278d04ae4620347bad6a4adfd1c57d01c5fd79d66b0cdef",
-  "results/perplexity-20261224.json": "e14eec11f18b300391f91e8af809e4dc0070349a2892ba05a2ae6e87fa5212fa",
+  "results/perplexity-20261225.json": "a980dc0a9bdb9250bca38c23c79fb03d973d0f027835b4aa2ec202377087d00d",
   "results/bandwidth-20261224.json": "673425c543eb7baaf3672bd569545ede66c160f466ac29bd80ecf083e1f4eb5d",
-  "scripts/draw_figure.py": "1da9d9eb11200dc4da81a7356325bee46d2a680cf075131cf28be0669dd768a9",
+  "scripts/draw_figure.py": "c6d64eb0600c75e70265bf8bd931e84f46926f7e63fbf50c7c15cfeef1cfd547",
   "src/quantized_decode_kernels/report.py": "9d10940c233c1c4a03864faa4d177d838842227ae2d08e806809b907599fc9b6"
  },
  "outputs": {
-  "times-wide.svg": "1a2912ec012b06b8d88da3f32626de61890a5b108d41d2629ef143c53c648727",
-  "times-wide.png": "db4c0687384c8010d4a3b52c5db2daf43b70dc6ec74a8803f4aca35630d2dc16",
-  "times-narrow.svg": "07e0f678038a1c73dc855df85c6d02fd92935dd28dd09d5d4d44460dac88c54d",
-  "times-narrow.png": "0cfd8ae8feddaee8369b0207aa142ce97b52d0e1974d37d0295f21c7930f6fc9"
+  "times-wide.svg": "143d524cbe518abd26c2acc983ae4a23255b4be80c531dd42bb52233e9b16e21",
+  "times-wide.png": "aa306936aa2297f9fb19f6244da6055b8b6a304af577e1f402e73e8d43ada684",
+  "times-narrow.svg": "b6a683d27fd9c04099371f65fe734d4783bf9d888be2e30ec3c4294deb02ae05",
+  "times-narrow.png": "ee2bc71d42a1dde8ba867b6c7bfef2a707ee2fcb570fcf7791d533df6db3707c"
  },
  "rows": [
   {
    "path": "int4 CUDA",
-   "perplexity": 11.335,
+   "perplexity": 10.708,
    "calls": [
     1.0649,
     1.0837,
@@ -50,7 +50,7 @@
   },
   {
    "path": "int4 Triton",
-   "perplexity": 11.335,
+   "perplexity": 10.71,
    "calls": [
     9.0379,
     7.3898,
@@ -78,7 +78,7 @@
   },
   {
    "path": "int4 torch",
-   "perplexity": 11.335,
+   "perplexity": 10.706,
    "calls": [
     0.9981,
     1.0013,

@@ -4,7 +4,7 @@ All times were measured on one NVIDIA RTX 4090 under Windows. They say nothing a
 
 <picture>
 <source media="(max-width: 700px)" srcset="figures/times-narrow.svg">
-<img src="figures/times-wide.svg" alt="Measured time over predicted time for six paths. The perplexity, the quality cost, is 11.335 for the three int4 paths, 9.126 and 9.127 for int8 CUDA and int8 Triton, and 9.106 in 16 bits. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
+<img src="figures/times-wide.svg" alt="Measured time over predicted time for six paths. The perplexity, the quality cost, is 10.708, 10.710 and 10.706 for int4 CUDA, int4 Triton and int4 torch, 9.126 and 9.127 for int8 CUDA and int8 Triton, and 9.106 in 16 bits. Kernel calls of the CUDA, torch and 16 bit paths take 0.9 to 3 times their prediction, those of the Triton kernels 5.9 to 14 times, and every decode step more than twice.">
 </picture>
 
 The figure shows the median of every kernel call and decode step below, divided by its prediction, beside the [perplexity](perplexity.md#result) of each path. `scripts/draw_figure.py` draws it from the records with matplotlib and the static faces of Inter 4.001, and [its receipt](figures/times.json) holds the hashes of what went into it:
@@ -53,7 +53,7 @@ The four misses of `int4 Triton` that the rule marks with `c` should not be read
 
 At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
 
-The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 24.5 percent and the 8 bit weights by 0.2 percent.
+The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 17.6 percent and the 8 bit weights by 0.2 percent. The scores are from December 25, after the [offset of the 4 bit format](choices.md#the-offset) had changed. The timed calls and decode steps read weights with the earlier offset, in the same number of bytes and through the same code.
 
 ## Time of one decode step
 
@@ -70,7 +70,7 @@ Tokens per second, over all rows of the batch:
 | `int8 Triton` | 43 | 115 | 222 | 324 | 665 |
 | `bf16 matmul` | 106 | 211 | 406 | 835 | 1,680 |
 
-The 8 bit weights raise the [perplexity](perplexity.md#result) from 9.106 to 9.126 and the 4 bit weights raise it to 11.335. With `int8 CUDA` the model decodes 13 to 24 percent more tokens per second than in 16 bits, and with `int4 CUDA` 16 to 22 percent more. `int4 CUDA` decodes between 3 percent fewer and 5 percent more tokens per second than `int8 CUDA`, so in this decoder the smaller weights of that kernel cost quality and bring little speed. `int4 torch` decodes 3 to 6 percent more than `int4 CUDA` at every batch size. The Triton kernels decode fewer tokens per second than 16 bits at every batch size.
+The 8 bit weights raise the [perplexity](perplexity.md#result) from 9.106 to 9.126 and the 4 bit weights raise it to 10.708 with `int4 CUDA`. With `int8 CUDA` the model decodes 13 to 24 percent more tokens per second than in 16 bits, and with `int4 CUDA` 16 to 22 percent more. `int4 CUDA` decodes between 3 percent fewer and 5 percent more tokens per second than `int8 CUDA`, so in this decoder the smaller weights of that kernel cost quality and bring little speed. `int4 torch` decodes 3 to 6 percent more than `int4 CUDA` at every batch size. The Triton kernels decode fewer tokens per second than 16 bits at every batch size.
 
 The median step in milliseconds, with its ratio to the prediction. `l` marks a miss explained by launches and `n` a miss that is not explained:
 

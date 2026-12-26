@@ -4,26 +4,27 @@ Perplexity is the quality that this project sets beside each speed. It is the ex
 
 ## Result
 
-One run on December 24, 2026 scored 301,653 of the 301,948 tokens of the text with each path. The record is [perplexity-20261224.json](../results/perplexity-20261224.json).
+One run on December 25, 2026 scored 301,653 of the 301,948 tokens of the text with each path. The record is [perplexity-20261225.json](../results/perplexity-20261225.json).
 
 | Path | Weights | Perplexity | Rise over 16 bits |
 |---|---|---|---|
-| `int4 CUDA` | `int4` | 11.3350 | 24.47 percent |
-| `int4 Triton` | `int4` | 11.3354 | 24.48 percent |
-| `int4 torch` | `int4` | 11.3347 | 24.47 percent |
+| `int4 CUDA` | `int4` | 10.7083 | 17.59 percent |
+| `int4 Triton` | `int4` | 10.7097 | 17.61 percent |
+| `int4 torch` | `int4` | 10.7064 | 17.57 percent |
 | `int8 CUDA` | `int8` | 9.1263 | 0.22 percent |
 | `int8 Triton` | `int8` | 9.1268 | 0.22 percent |
 | `bf16 matmul` | `bf16` | 9.1064 |  |
 
-The 8 bit weights raise the perplexity by 0.2 percent and the 4 bit weights by 24.5 percent. Paths that read the same format through different kernels differ by less than 0.01 percent, so the choice of the kernel has almost no part in the rise. What the paths of a format share is the quantizer and the stored weights. The [next section](#the-rise-in-4-bits) compares the rise in 4 bits with other ways to fill the same storage. The rise in 8 bits has not been compared with another implementation. The formats of [choices.md](choices.md) round each weight to the nearest step, and the figures say nothing about methods that choose the integers with more information about the model, such as GPTQ.
+The 8 bit weights raise the perplexity by 0.2 percent and the 4 bit weights by 17.6 percent. Paths that read the same format through different kernels differ by less than 0.04 percent, so the choice of the kernel has almost no part in the rise. What the paths of a format share is the quantizer and the stored weights. With the earlier rule for the offset of a group the 4 bit weights raised it by 24.5 percent. The [next section](#the-rise-in-4-bits) sets both rules beside other ways to fill the same storage. The rise in 8 bits has not been compared with another implementation. The formats of [choices.md](choices.md) round each weight to the nearest step, and the figures say nothing about methods that choose the integers with more information about the model, such as GPTQ.
 
 ## The rise in 4 bits
 
-In 4 bits each group of 128 weights is stored as integers, a scale and an offset. The rule of [choices.md](choices.md) spans a group from its minimum to its maximum, and the same storage can be filled by other rules. [`compare_int4.py`](../scripts/compare_int4.py) scores the same text with three other ways to fill it, and with the rule of this project in float32. The record of December 24, 2026 is [int4-comparison-20261224.json](../results/int4-comparison-20261224.json).
+In 4 bits each group of 128 weights is stored as integers, a scale and an offset, and more than one rule can fill that storage. Until December 25, 2026 this project spanned a group from its minimum to its maximum. The scores of the six paths with that rule are in [perplexity-20261224.json](../results/perplexity-20261224.json). On December 24 [`compare_int4.py`](../scripts/compare_int4.py) scored the text with three other ways to fill the storage, and with the rule of minimum and maximum in float32. The record is [int4-comparison-20261224.json](../results/int4-comparison-20261224.json). Its result led to the [offset](choices.md#the-offset) that `int4 CUDA` has now.
 
 | Weights | Perplexity | In 16 bits | Rise |
 |---|---|---|---|
-| `int4 CUDA` | 11.3350 | 9.1064 | 24.47 percent |
+| `int4 CUDA` | 10.7083 | 9.1064 | 17.59 percent |
+| `int4 min max` | 11.3350 | 9.1064 | 24.47 percent |
 | `int4 float32 scale` | 11.2945 | 9.1064 | 24.03 percent |
 | `int4 searched range` | 11.4702 | 9.1064 | 25.96 percent |
 | `int4 torchao` | 11.2466 | 9.1074 | 23.49 percent |
@@ -33,17 +34,18 @@ The column in 16 bits holds the score of the code that ran the row. The last two
 
 | Weights | How the storage is filled |
 |---|---|
-| `int4 CUDA` | The quantizer of this project, from the table above |
-| `int4 float32 scale` | The same rule with the scale and the offset in float32, which takes more bytes than the format |
+| `int4 CUDA` | The quantizer of this project, from the table above. The scale spans the group, and the solver of HQQ finds the offset in float32 |
+| `int4 min max` | The rule of minimum and maximum, scored as `int4 CUDA` on December 24 |
+| `int4 float32 scale` | The rule of minimum and maximum with the scale and the offset in float32, which takes more bytes than the format |
 | `int4 searched range` | The range with the least squared error in each group. Each end of the range can move inward by up to a quarter of its width, in steps of a fortieth. Range setting by squared error is described by [Nagel et al.](https://doi.org/10.48550/arxiv.2106.08295) |
-| `int4 torchao` | [`torchao`](https://github.com/pytorch/ao) 0.18.0, which has the same rule in its own code and computes it in `bfloat16` |
-| `int4 torchao HQQ` | `torchao` with [HQQ](https://mobiusml.github.io/hqq_blog/), which keeps the scale of that rule and moves the offset |
+| `int4 torchao` | [`torchao`](https://github.com/pytorch/ao) 0.18.0, which has the rule of minimum and maximum in its own code and computes it in `bfloat16` |
+| `int4 torchao HQQ` | `torchao` with [HQQ](https://mobiusml.github.io/hqq_blog/), which keeps the scale of that rule and finds the offset in float16 |
 
-The rise does not come from a fault in this quantizer. Another implementation of the same rule raises the perplexity by 23.49 percent, against 24.47 percent here. The rounding of the scale and the offset to `bfloat16` has a small part, because the rise is still 24.03 percent without it.
+The rise of 24.47 percent did not come from a fault in the quantizer. Another implementation of the rule of minimum and maximum raises the perplexity by 23.49 percent. The rounding of the scale and the offset to `bfloat16` had a small part, because the rise is still 24.03 percent without it.
 
-The choice of the offset has a larger part. HQQ fills the same number of bytes and raises the perplexity by 17.65 percent. That rise is 25 percent smaller than the one of `int4 torchao` and 28 percent smaller than the one of `int4 CUDA`. This part of the loss belongs to the rule of minimum and maximum, because the storage is the same. How much of the rest another rule could remove is not known.
+The choice of the offset had a larger part. With the offset of HQQ the same bytes raise the perplexity by 17.59 percent in the quantizer of this project and by 17.65 percent in `torchao`. The rise of `int4 CUDA` is 28 percent smaller than that of `int4 min max`. This part of the loss belonged to the rule of minimum and maximum, because the storage is the same. How much of the rest another rule could remove is not known.
 
-The squared error of the weights does not predict the score. The searched range has no larger squared error than the quantizer of this project in any group, and its perplexity is higher.
+The squared error of the weights does not predict the score. The searched range has no larger squared error than the rule of minimum and maximum in any group, and its perplexity is higher.
 
 The model may also be more sensitive to rounding than others. Its authors trained it on about 11 trillion tokens and call it overtrained ([Ben Allal et al.](https://doi.org/10.48550/arxiv.2502.02737)). [Kumar et al.](https://doi.org/10.48550/arxiv.2411.04330) found that the loss from rounding after training grows with the amount of training data, in models trained on up to 26 billion tokens. [Catalan-Tatjer et al.](https://doi.org/10.48550/arxiv.2510.06213) traced it to the learning rate together with other training settings. Neither explanation was tested here.
 
@@ -83,6 +85,6 @@ python scripts/compare_int4.py <model folder> <text folder> <results file>
 
 The tests in [`tests/test_perplexity.py`](../tests/test_perplexity.py) need no network, and all but one run on the CPU. They use a random model with three layers. On random sequences of 40, 41 and 45 tokens the score equals the loss that `transformers` 5.27.1 computes for each window. A run of the script reads a text of five tokens with a tokenizer of 300 words and scores it on stand ins for three of the paths. One keeps the weights as they are, and two compute the float32 product with the stored weights of the 8 bit and the 4 bit format. Each score equals the loss of `transformers` with the same weights in the replaced layers. The logarithms of 16 bit scores are taken in float32. A changed tree or a file with another SHA-256 is refused, and a download that does not match leaves no file. The test that needs the card runs the script on the six real paths and compares each score with a separate run of the same path.
 
-The tests in [`tests/test_compare_int4.py`](../tests/test_compare_int4.py) check that the searched range has no larger squared error than the quantizer of this project in any group. On the card they check that `torchao` quantizes the layers that the decoder replaces and no others, and that under the same rule more than 95 percent of its weights lie within a tenth of a step of those of this project. These tests are skipped without `torchao`.
+The tests in [`tests/test_compare_int4.py`](../tests/test_compare_int4.py) check that the searched range has no larger squared error than the rule of minimum and maximum in any group. With `torchao` installed they compare the offsets of the quantizer with those that the solver of `torchao` finds in float32. On the card they check that `torchao` quantizes the layers that the decoder replaces and no others, and that under the same rule more than 95 percent of its weights lie within a tenth of a step of those of this project. For HQQ the test has `torchao` run its solver in float32, because in float16 it moves the offset of about 5 percent of the groups by more than a tenth of a step. The tests that use `torchao` are skipped without it.
 
-A test in [`tests/test_records.py`](../tests/test_records.py) computes each perplexity of the two records again from its sum and compares the tables of scores on this page with the records.
+A test in [`tests/test_records.py`](../tests/test_records.py) computes each perplexity of the three records again from its sum and compares the tables of scores on this page with the records.
