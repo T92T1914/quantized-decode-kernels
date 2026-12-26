@@ -10,13 +10,20 @@ import pytest
 from conftest import load_script
 
 from quantized_decode_kernels import perplexity
+from quantized_decode_kernels.banks import COUNTED, read_seconds
 from quantized_decode_kernels.report import (
     CALL,
+    CARD,
     LAUNCHES,
     UNEXPLAINED,
+    card_parts,
+    card_table,
+    explain_with_parts,
+    fit_table,
     kernel_table,
     kernel_timings,
     launch_table,
+    split_table,
     step_savings,
     step_table,
     step_timings,
@@ -130,3 +137,197 @@ def test_the_results_page_holds_the_recorded_decode_steps():
     counts = f"{reasons[None]} lie within 25 percent of the prediction, {reasons[LAUNCHES]} are"
     counts += f" misses explained by launches and {reasons[UNEXPLAINED]} are misses that are not"
     assert f"Of the {len(savings)} savings, {counts} explained." in page
+
+
+def load(name):
+    return json.loads((RESULTS / name).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def split():
+    """The record of the parts, their medians and the timings of December 24 marked with them."""
+    record = load("parts-20261226.json")
+    timings, calibration = load("kernels-20261224.json"), load(record["calibration"])
+    assert record["calibration"] == timings["calibration"]
+    parts = card_parts(record)
+    first = kernel_timings(timings, calibration)
+    return record, parts, first, explain_with_parts(first, parts, calibration), calibration
+
+
+@pytest.fixture
+def section():
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    return page.split("## The parts of a call\n")[1].split("\n## ")[0]
+
+
+def of_triton(rows):
+    return [r for r in rows if r["path"].endswith("Triton")]
+
+
+def test_the_record_of_the_parts_holds_every_case_and_the_count_of_the_model(split, monkeypatch):
+    script = load_script("time_parts", monkeypatch)
+    record, parts, first, _, _ = split
+    case = ("path", "rows", "cols", "batch")
+    assert [[p[key] for key in case] for p in parts] == [[r[key] for key in case] for r in first]
+    assert len(record["card"]) == 2 * len(parts) == 180
+    for t in record["card"]:
+        assert len(t["card_seconds"]) == script.SAMPLES
+        counted = read_seconds(*(t[key] for key in case)) if t["path"] in COUNTED else None
+        assert t.get("read_seconds") == counted
+    for c in record["smallest_calls"] + record["split_calls"]:
+        assert c["settled"] and len(c["finished_seconds"]) == script.WINDOW
+
+
+def test_the_results_page_marks_every_miss_by_its_parts(split, section):
+    record, parts, first, rows, _ = split
+    for table in (fit_table(rows), card_table(parts), split_table(record, parts)):
+        assert table in section
+    reasons = Counter(row["reason"] for row in rows)
+    misses = len(rows) - reasons[None]
+    assert (
+        f"Of the {misses} misses, {reasons[CARD]} are explained by work on the card, "
+        f"{reasons[CALL]} by the cost of a call and {reasons[UNEXPLAINED]} are not explained."
+    ) in section
+    assert {r["path"] for r in rows if r["reason"] == CARD} == {"int4 Triton", "int8 Triton"}
+    both = [(a["path"], a["reason"], b["reason"]) for a, b in zip(first, rows, strict=True)]
+    assert both.count(("int4 Triton", CALL, CARD)) == 4
+    found = sum(a == UNEXPLAINED and b != UNEXPLAINED for _, a, b in both)
+    ((old, new),) = [
+        (a, b)
+        for a, b in zip(first, rows, strict=True)
+        if (a["reason"], b["reason"]) == (UNEXPLAINED, CALL)
+    ]
+    assert (new["path"], new["rows"], new["cols"], new["batch"]) == ("int4 torch", 2048, 2048, 16)
+    assert (
+        f"has a ratio of {new['measured'] / new['from_parts']:.2f}, just inside the limit of 1.25, "
+        f"and moved from `n` to `c` because its smallest call took {1e6 * new['smallest_call']:.1f}"
+        f" microseconds here and {1e6 * old['smallest_call']:.1f} on December 24."
+    ) in section
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    assert f"A later run gives a reason for {found} of the 38 and for these four." in page
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"[{reasons[UNEXPLAINED]} of {len(rows)} kernel timings and 6 of 30 decode" in readme
+
+
+def test_the_results_page_says_why_the_triton_kernels_are_slow(split, section):
+    record, parts, _, rows, calibration = split
+    calls = {c["path"]: c for c in record["smallest_calls"]}
+    launch, whole = (
+        {path: 1e6 * statistics.median(c[kind]) for path, c in calls.items()}
+        for kind in ("launched_seconds", "finished_seconds")
+    )
+    others = [t for path, t in whole.items() if not path.endswith("Triton")]
+    assert (
+        f"The smallest call takes {whole['int4 Triton']:.1f} microseconds with `int4 Triton` and "
+        f"{whole['int8 Triton']:.1f} with `int8 Triton`, and {launch['int4 Triton']:.1f} and "
+        f"{launch['int8 Triton']:.1f} of them pass before the launch returns to Python. On the "
+        f"other paths the smallest call takes {min(others):.1f} to {max(others):.1f} microseconds."
+    ) in section
+    triton = of_triton(parts)
+    work = [1e6 * p[weights] for p in triton for weights in ("from_cache", "from_memory")]
+    floor = calibration["launch_floor_seconds"]
+    reading = [1e6 * (r["predicted"] - floor) for r in of_triton(rows)]
+    assert (
+        f"It takes {min(work):.0f} to {max(work):.0f} microseconds, while reading the bytes of the "
+        f"same calls would take {min(reading):.1f} to {max(reading):.1f}."
+    ) in section
+    ratios = [p["from_memory"] / p["from_cache"] for p in triton]
+    assert f"The work takes {min(ratios):.2f} to {max(ratios):.2f} times as long" in section
+    close = sum(abs(r["measured"] / r["from_parts"] - 1) < 0.06 for r in of_triton(rows))
+    assert f"come within 6 percent of {close} of the {len(triton)} Triton timings." in section
+    apart = [p for p in triton if not p["reads_explain"]]
+    assert {(p["rows"], p["cols"], p["batch"]) for p in apart} == {(2048, 2048, 2)}
+    assert f"For {len(triton) - len(apart)} of the {len(triton)} Triton cases" in section
+    ratios = " and ".join(f"{p['from_cache'] / p['read']:.2f}" for p in apart)
+    assert f"with ratios of {ratios}." in section
+
+
+def test_the_results_page_describes_the_triton_timing_without_a_reason(split, section):
+    record, _, _, rows, _ = split
+    case = ("path", "rows", "cols", "batch")
+    (left,) = [r for r in of_triton(rows) if r["reason"] == UNEXPLAINED]
+    assert [left[key] for key in case] == ["int8 Triton", 2048, 2048, 1]
+    (timing,) = [
+        t
+        for t in load("kernels-20261224.json")["timings"]
+        if [t[key] for key in case] == [left[key] for key in case]
+    ]
+    (again,) = [
+        t
+        for t in record["split_calls"]
+        if t["path"] == left["path"] and t["weights"] == "device memory"
+    ]
+    samples = [1e6 * s for s in timing["seconds"]]
+    assert (
+        f"lie between {min(samples):.0f} and {max(samples):.0f} microseconds with a median of "
+        f"{statistics.median(samples):.1f}. The same call took "
+        f"{1e6 * statistics.median(again['finished_seconds']):.1f} microseconds on December 26."
+    ) in section
+    (call,) = [c for c in record["smallest_calls"] if c["path"] == "int4 Triton"]
+    windows = [1e6 * s for s in call["window_medians"]["finished_seconds"]]
+    assert f"fell from {windows[0]:.1f} to {windows[2]:.1f} microseconds" in section
+    assert max(windows[3:]) < 85
+
+
+def test_the_results_page_says_what_the_events_could_not_measure(split, section):
+    record, parts, first, rows, calibration = split
+    others = [p for p in parts if not p["path"].endswith("Triton")]
+    negative = sum(p["from_cache"] < 0 for p in others)
+    assert f"it is negative in {negative} of the {len(others)} cases." in section
+
+    def extra(cases):
+        """Microseconds of each sample beyond the shortest of its case, over all its calls."""
+        for c in cases:
+            least = min(c["card_seconds"])
+            yield from (20 * 1e6 * (s - least) for s in c["card_seconds"])
+
+    every = list(extra(record["smallest_calls"] + record["card"]))
+    smallest = list(extra(record["smallest_calls"]))
+    assert (
+        f"Of all {len(every):,} samples, {sum(e > 100 for e in every):,} took over 100 "
+        "microseconds longer than the shortest sample of their case, and the largest difference "
+        f"was {round(max(every), -2):,.0f}. Among the samples of the smallest calls it was "
+        f"{sum(e > 100 for e in smallest)} of {len(smallest)}."
+    ) in section
+    triton, other = (
+        statistics.median(
+            e
+            for e in extra(c for c in record["card"] if c["path"].endswith("Triton") is wanted)
+            if e > 100
+        )
+        for wanted in (True, False)
+    )
+    assert (
+        f"is {triton:.0f} microseconds for the Triton paths and {other:.0f} for the others"
+    ) in section
+
+    def shortest(cases):
+        return [{**c, "card_seconds": [min(c["card_seconds"])]} for c in cases]
+
+    least = card_parts({name: shortest(record[name]) for name in ("smallest_calls", "card")})
+    change = max(
+        abs(a[weights] / b[weights] - 1)
+        for a, b in zip(of_triton(least), of_triton(parts), strict=True)
+        for weights in ("from_cache", "from_memory")
+    )
+    assert f"their work changes by at most {100 * change:.0f} percent" in section
+    marked = explain_with_parts(first, least, calibration)
+    assert [r["reason"] for r in of_triton(marked)] == [r["reason"] for r in of_triton(rows)]
+    left = [
+        (r["path"], b["reason"])
+        for r, b in zip(rows, marked, strict=True)
+        if r["reason"] == UNEXPLAINED and not r["path"].endswith("Triton")
+    ]
+    assert {path for path, _ in left} == {"int4 CUDA", "int8 CUDA", "int4 torch"}
+    assert f"The {len(left)} misses of `int4 CUDA`, `int8 CUDA` and `int4 torch`" in section
+    found = sum(reason == CARD for _, reason in left)
+    assert f"With the shortest samples {found} of them would be explained by work" in section
+    whole = []
+    for t in record["split_calls"]:
+        if t["path"].endswith("Triton"):
+            key = {"cache": "from_cache", "device memory": "from_memory"}[t["weights"]]
+            case = ("path", "rows", "cols", "batch")
+            (part,) = [p for p in parts if all(p[k] == t[k] for k in case)]
+            total = part["smallest_call"] + part[key]
+            whole.append(abs(total / statistics.median(t["finished_seconds"]) - 1))
+    assert len(whole) == 4 and 0.06 < max(whole) < 0.07

@@ -41,19 +41,102 @@ Each cell holds the median time of a call in microseconds and, in brackets, its 
 | `bf16 matmul` | 8192 by 2048 | 16.1 | 49.7 (1.00) | 51.3 (1.04) | 51.0 (1.03) | 50.6 (1.02) | 51.3 (1.03) |
 | `bf16 matmul` | 2048 by 8192 | 16.1 | 50.8 (1.03) | 60.8 (1.23) | 60.7 (1.23) | 61.0 (1.23) | 60.8 (1.22) |
 
-Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained. Four of the 8 belong to `int4 Triton` and rest on a smallest call that had not settled.
+Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained. Four of the 8 belong to `int4 Triton` and rest on a smallest call that had not settled. A later run gives a reason for 26 of the 38 and for these four. It is described below under The parts of a call.
 
 The CUDA kernels lie within 21 percent of the prediction up to batch 4, and `int8 CUDA` within 8 percent up to batch 8. `int4 CUDA` takes 1.5 to 1.8 times as long as predicted at batch 8 and 2.0 to 3.0 times at batch 16, and `int8 CUDA` takes 1.35 to 1.43 times as long at batch 16. The model leaves out arithmetic and [says](model.md#bytes-moved) that it may predict too short a time at large batches. No measurement here shows that arithmetic is the reason, so these misses count as not explained.
 
 The 4 bit kernel of PyTorch, `int4 torch`, takes up to 6 percent less time than `int4 CUDA` at batch 1 and 12 to 46 percent less from batch 4 on. At 8192 by 2048 and batch 16 it takes 34.2 microseconds, against 62.6.
 
-The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The reason is not known.
+The Triton kernels take 6 to 14 times as long as predicted and are slower than `torch.matmul` in 16 bits in every case. The parts of a call below show why.
 
-The four misses of `int4 Triton` that the rule marks with `c` should not be read as explained. The time of the smallest call of that path fell while it was being measured. Its first 36 samples took 136 to 188 microseconds and its last 14 took 71 to 101. The median of 164.3 therefore describes the earlier samples only. The rule would need a cost of a call of at least 139.9 microseconds to explain any of the four. With the median of the last 14 samples, 75.0, it explains none of them and one other miss of the path, 2048 by 2048 at batch 2. On each of the other five paths the median of the last 14 samples lies within 0.2 microseconds of the median of all 50. The cause of the fall was not recorded.
+The four misses of `int4 Triton` that the rule marks with `c` should not be read as explained. The time of the smallest call of that path fell while it was being measured. Its first 36 samples took 136 to 188 microseconds and its last 14 took 71 to 101. The median of 164.3 therefore describes the earlier samples only. The rule would need a cost of a call of at least 139.9 microseconds to explain any of the four. With the median of the last 14 samples, 75.0, it explains none of them and one other miss of the path, 2048 by 2048 at batch 2. On each of the other five paths the median of the last 14 samples lies within 0.2 microseconds of the median of all 50. The cause of the fall was not recorded, and the later run did not show such a slow start again.
 
 At batch 1 and 8192 by 2048, `int4 CUDA` takes 19.5 microseconds and `int8 CUDA` 27.7, against 49.7 for `torch.matmul` in 16 bits. That order changes with the batch. From batch 8 on `int4 CUDA` takes 17 to 54 percent longer than `int8 CUDA` on every shape. At batch 16 and 8192 by 2048 its 62.6 microseconds are also longer than the 51.3 of `torch.matmul`. `int8 CUDA` takes 21 to 54 percent less time than `torch.matmul` in every case.
 
 The 4 bit weights raise the [perplexity](perplexity.md#result) of the model by 17.6 percent and the 8 bit weights by 0.2 percent. The scores are from December 25, after the [offset of the 4 bit format](choices.md#the-offset) had changed. The timed calls and decode steps read weights with the earlier offset, in the same number of bytes and through the same code.
+
+## The parts of a call
+
+[`scripts/time_parts.py`](../scripts/time_parts.py) took the calls apart on December 26, 2026 by the protocol of [model.md](model.md#splitting-a-miss), with the kernels of version 0.1.0. The record is [parts-20261226.json](../results/parts-20261226.json). The card was at 12 percent load before the run, at a clock of 420 MHz. The reasons in this section come from that run, which is later than the timings they explain.
+
+The table divides each timing of December 24 by the time that its parts add up to. That time is the cost of a call and the longer of two others, the work on the card with cached weights and the reading of the bytes at the measured bandwidth. The misses of the table above are marked again, with `w` for a miss explained by work on the card, `c` for one explained by the cost of a call and `n` for one that is not explained.
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 0.98 | 1.00 | 1.10 | 1.36 n | 1.86 n |
+| `int4 CUDA` | 8192 by 2048 | 0.90 | 0.90 | 1.15 | 1.67 n | 1.57 n |
+| `int4 CUDA` | 2048 by 8192 | 0.89 | 0.92 | 1.07 | 1.63 n | 1.61 n |
+| `int4 Triton` | 2048 by 2048 | 1.01 w | 1.01 w | 1.01 w | 1.00 w | 1.01 w |
+| `int4 Triton` | 8192 by 2048 | 0.99 w | 1.05 w | 0.98 w | 1.00 w | 1.01 w |
+| `int4 Triton` | 2048 by 8192 | 0.97 w | 1.00 w | 1.00 w | 1.00 w | 1.00 w |
+| `int4 torch` | 2048 by 2048 | 0.92 | 0.92 | 0.93 | 1.03 | 1.24 c |
+| `int4 torch` | 8192 by 2048 | 0.89 | 0.88 | 0.88 | 0.90 | 1.56 n |
+| `int4 torch` | 2048 by 8192 | 0.89 | 0.92 | 0.95 | 1.03 | 2.07 n |
+| `int8 CUDA` | 2048 by 2048 | 0.91 | 0.90 | 0.90 | 0.97 | 1.25 n |
+| `int8 CUDA` | 8192 by 2048 | 0.89 | 0.89 | 0.90 | 0.96 | 1.29 n |
+| `int8 CUDA` | 2048 by 8192 | 0.92 | 0.90 | 0.90 | 0.97 | 1.38 n |
+| `int8 Triton` | 2048 by 2048 | 1.32 n | 1.04 w | 1.03 w | 1.05 w | 1.03 w |
+| `int8 Triton` | 8192 by 2048 | 1.00 w | 1.02 w | 1.02 w | 1.02 w | 0.97 w |
+| `int8 Triton` | 2048 by 8192 | 0.99 w | 1.01 w | 1.04 w | 1.01 w | 1.01 w |
+| `bf16 matmul` | 2048 by 2048 | 0.92 | 1.07 c | 1.05 c | 1.07 c | 1.06 c |
+| `bf16 matmul` | 8192 by 2048 | 0.89 | 0.92 | 0.91 | 0.91 | 0.92 |
+| `bf16 matmul` | 2048 by 8192 | 0.91 | 1.09 | 1.09 | 1.09 | 1.09 |
+
+Of the 46 misses, 29 are explained by work on the card, 5 by the cost of a call and 12 are not explained. All 29 belong to the Triton kernels. The four of `int4 Triton` that had rested on an unsettled call are among them. One mark changed by a narrow margin. `int4 torch` on 2048 by 2048 at batch 16 has a ratio of 1.24, just inside the limit of 1.25, and moved from `n` to `c` because its smallest call took 11.2 microseconds here and 10.7 on December 24.
+
+The Triton kernels are slow for two reasons, and the bandwidth of device memory is neither of them. The first is the launch. The smallest call takes 71.3 microseconds with `int4 Triton` and 63.5 with `int8 Triton`, and 64.7 and 57.0 of them pass before the launch returns to Python. On the other paths the smallest call takes 11.2 to 16.3 microseconds. The second is the work on the card. It takes 22 to 219 microseconds, while reading the bytes of the same calls would take 2.6 to 20.1. The work takes 0.94 to 1.03 times as long with weights in device memory as with cached weights. The two parts together come within 6 percent of 29 of the 30 Triton timings.
+
+Microseconds of work on the card with cached weights, with its ratio to the time of the [counted reads](model.md#reads-inside-a-multiprocessor):
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 1.2 (1.61) | -2.3 (-1.63) | -4.8 (-1.67) | -15.7 (-2.75) | -9.3 (-0.81) |
+| `int4 CUDA` | 8192 by 2048 | -17.1 (-5.99) | -15.4 (-2.69) | -9.2 (-0.80) | 3.1 (0.14) | 28.6 (0.63) |
+| `int4 CUDA` | 2048 by 8192 | -13.0 (-4.54) | -14.7 (-2.58) | -9.3 (-0.81) | 1.9 (0.08) | 25.9 (0.57) |
+| `int4 Triton` | 2048 by 2048 | 43.0 (0.84) | 22.1 (0.65) | 28.9 (0.84) | 47.1 (0.91) | 45.8 (0.89) |
+| `int4 Triton` | 8192 by 2048 | 200.0 (0.97) | 114.4 (0.83) | 148.7 (1.08) | 217.7 (1.06) | 204.4 (0.99) |
+| `int4 Triton` | 2048 by 8192 | 209.9 (1.02) | 116.0 (0.84) | 142.5 (1.04) | 213.5 (1.04) | 206.6 (1.00) |
+| `int4 torch` | 2048 by 2048 | -8.5 | -0.2 | -3.0 | -0.7 | -17.6 |
+| `int4 torch` | 8192 by 2048 | -18.7 | -19.4 | -18.8 | -15.6 | -5.0 |
+| `int4 torch` | 2048 by 8192 | -18.9 | -17.4 | -15.5 | -10.9 | 9.2 |
+| `int8 CUDA` | 2048 by 2048 | -1.0 (-2.74) | -7.7 (-10.71) | -7.4 (-5.20) | -15.8 (-5.51) | -4.6 (-0.81) |
+| `int8 CUDA` | 8192 by 2048 | -18.9 (-13.24) | -18.6 (-6.49) | -16.1 (-2.82) | -9.0 (-0.79) | 4.6 (0.20) |
+| `int8 CUDA` | 2048 by 8192 | -18.5 (-12.91) | -16.9 (-5.92) | -12.7 (-2.23) | -7.1 (-0.62) | 5.4 (0.24) |
+| `int8 Triton` | 2048 by 2048 | 42.2 (0.82) | 21.8 (0.63) | 28.4 (0.83) | 45.9 (0.89) | 44.3 (0.86) |
+| `int8 Triton` | 8192 by 2048 | 201.6 (0.98) | 113.6 (0.83) | 137.4 (1.00) | 209.5 (1.02) | 214.4 (1.04) |
+| `int8 Triton` | 2048 by 8192 | 202.2 (0.98) | 113.9 (0.83) | 140.1 (1.02) | 211.6 (1.03) | 203.3 (0.99) |
+| `bf16 matmul` | 2048 by 2048 | -24.2 | -23.2 | -23.0 | -22.6 | -21.9 |
+| `bf16 matmul` | 8192 by 2048 | 4.8 | -20.0 | -20.1 | -18.9 | -17.6 |
+| `bf16 matmul` | 2048 by 8192 | 5.6 | -1.7 | -1.9 | -1.3 | -0.1 |
+
+For 28 of the 30 Triton cases the work lies within 25 percent of the counted reads, which are the loads of `tl.dot` from shared memory. The other two are the calls on 2048 by 2048 at batch 2, with ratios of 0.65 and 0.63. The count was found from the times of December 24, so the agreement was expected and does not test it.
+
+The timing of `int8 Triton` on 2048 by 2048 at batch 1 stays unexplained. Its samples of December 24 lie between 109 and 242 microseconds with a median of 139.6. The same call took 113.9 microseconds on December 26.
+
+The smallest call of `int4 Triton` fell from 93.3 to 71.5 microseconds within its first three windows of 200 calls, and the median of no later window was above 85.
+
+The work of the CUDA, `torch` and 16 bit paths cannot be read from this run. It is the time between two events around 20 calls less that of the smallest call, and it is negative in 50 of the 60 cases. Many samples contain extra time that does not come from the calls. Of all 3,720 samples, 1,110 took over 100 microseconds longer than the shortest sample of their case, and the largest difference was 1,600. Among the samples of the smallest calls it was 70 of 120. On the three larger shapes the median of these differences is 359 microseconds for the Triton paths and 358 for the others. The protocol had warned that a pause between two portions of launches would count as work. The differences fit such pauses, but the record does not show their cause. The Triton calls are longer and depend less on them. With the shortest sample of each case in place of the median their work changes by at most 14 percent and their marks stay the same.
+
+The 11 misses of `int4 CUDA`, `int8 CUDA` and `int4 torch` marked with `n` therefore have no reason yet. With the shortest samples 9 of them would be explained by work on the card. That choice was made after the samples had been read, so it gives no mark here.
+
+The whole call on 2048 by 2048 at batch 1 checks the parts. All times are in microseconds, and the brackets hold the sum of the cost of a call and the work, divided by the whole call:
+
+| Path | Weights in | Launch | Work on the card | Whole call | Sum of the parts |
+|---|---|---|---|---|---|
+| `int4 CUDA` | device memory | 10.1 | 2.3 | 14.5 | 13.5 (0.93) |
+| `int4 CUDA` | cache | 8.2 | 1.2 | 12.8 | 12.4 (0.97) |
+| `int4 Triton` | device memory | 67.6 | 44.2 | 117.9 | 115.5 (0.98) |
+| `int4 Triton` | cache | 65.2 | 43.0 | 114.8 | 114.3 (1.00) |
+| `int4 torch` | device memory | 8.3 | -2.1 | 13.4 | 9.1 (0.68) |
+| `int4 torch` | cache | 8.0 | -8.5 | 12.9 | 2.7 (0.21) |
+| `int8 CUDA` | device memory | 8.2 | 1.5 | 15.0 | 12.8 (0.85) |
+| `int8 CUDA` | cache | 8.4 | -1.0 | 13.3 | 10.3 (0.78) |
+| `int8 Triton` | device memory | 64.7 | 43.4 | 113.9 | 106.9 (0.94) |
+| `int8 Triton` | cache | 57.5 | 42.2 | 106.2 | 105.7 (1.00) |
+| `bf16 matmul` | device memory | 12.4 | -16.0 | 23.5 | 0.3 (0.01) |
+| `bf16 matmul` | cache | 12.8 | -24.2 | 19.5 | -7.9 (-0.40) |
+
+On the Triton paths the sum lies within 7 percent of the whole call. On the other paths the work is too small or negative, and so is the sum.
 
 ## Time of one decode step
 
