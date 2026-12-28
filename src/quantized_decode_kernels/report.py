@@ -48,18 +48,20 @@ def kernel_timings(record: dict, calibration: dict) -> list[dict]:
     return rows
 
 
-def card_parts(parts: dict) -> list[dict]:
+def card_parts(parts: dict, cases: str = "card", seconds: str = "card_seconds") -> list[dict]:
     """The medians of a record of scripts/time_parts.py, for each case of the kernel timings.
 
     The work of a call is its time on the card beyond that of the smallest call of the path. The
-    counted reads explain it if it lies within 25 percent of them.
+    counted reads explain it if it lies within 25 percent of them. In a record of
+    scripts/time_cached.py `cases` is "calls", and `seconds` is "finished_seconds" for the whole
+    calls or "kernel_seconds" for the kernels alone.
     """
     smallest = {c["path"]: c for c in parts["smallest_calls"]}
-    cases = {}
-    for t in parts["card"]:
-        case = cases.setdefault((t["path"], t["rows"], t["cols"], t["batch"]), {})
-        least = median(smallest[t["path"]]["card_seconds"])
-        case[t["weights"]] = median(t["card_seconds"]) - least
+    found = {}
+    for t in parts[cases]:
+        case = found.setdefault((t["path"], t["rows"], t["cols"], t["batch"]), {})
+        least = median(smallest[t["path"]][seconds])
+        case[t["weights"]] = median(t[seconds]) - least
         case["read"] = t.get("read_seconds")
     return [
         {
@@ -71,7 +73,7 @@ def card_parts(parts: dict) -> list[dict]:
             "read": times["read"],
             "reads_explain": times["read"] and not is_miss(times["cache"], times["read"]),
         }
-        for case, times in cases.items()
+        for case, times in found.items()
     ]
 
 
@@ -98,6 +100,14 @@ def explain_with_parts(rows: list[dict], parts: list[dict], calibration: dict) -
                 reason = CARD if is_miss(r["measured"], call + reading) else CALL
         explained.append({**r, "smallest_call": call, "from_parts": fitted, "reason": reason})
     return explained
+
+
+def marks_of_both(rows: list[dict], others: list[dict]) -> list[dict]:
+    """The rows of explain_with_parts. A miss keeps its reason if the other rows give the same."""
+    return [
+        r if r["reason"] == other["reason"] else {**r, "reason": UNEXPLAINED}
+        for r, other in zip(rows, others, strict=True)
+    ]
 
 
 def fit_table(rows: list[dict], shapes=SHAPES) -> str:

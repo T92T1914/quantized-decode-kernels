@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The section on splitting a miss was added on December 25, 2026, after the first times had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The section on splitting a miss was added on December 25, 2026, after the first times had been read, and the one on calls with cached weights on December 26, after the record of that split had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -182,6 +182,29 @@ A miss of December 24 that lies more than 25 percent away from this is not expla
 `C` and `W` come from a later run than the timings they explain, and the results page has to say so. As with the mark `c`, a `C` much larger than `W` leaves most of the 25 percent to `C`, and `W` could then be wrong by much more.
 
 The mark `w` says that the card was busy for that long without reading weights from device memory. What it was busy with is a second question, which the counted reads may answer. They are not counted for `int4 torch` and `bf16 matmul`, whose code belongs to other projects.
+
+## Calls with cached weights
+
+This section was written on December 26, 2026, after the [record of the parts](../results/parts-20261226.json) had been read and before the run it describes. That record leaves 12 kernel timings without a reason. Eleven of them belong to `int4 CUDA`, `int8 CUDA` and `int4 torch`, whose work on the card it could not show, because many of its samples contain extra time between the two events.
+
+[`scripts/time_cached.py`](../scripts/time_cached.py) measures the work of a call in two other ways, for the six paths, the three layer shapes and the five batch sizes.
+
+1. The whole call. It is timed as the kernels were on December 24, one call followed by a wait for the card, with 200 samples for each case. One set of samples reads a single copy of the weights, which stays in the L2 cache. Another reads the copies listed under [Weights and the cache](#weights-and-the-cache). The smallest call is timed until it settles, as in the section above. The work `W` of a call is its median with cached weights less the median `C` of the smallest call. The launch and the wait are part of both. They cancel as far as they take the same time in both calls and do not overlap the work.
+2. The kernels alone. `torch.profiler` reads the start and the end of each kernel on the card from CUPTI, the profiling interface of NVIDIA. It records 1,000 calls of each case, again with a wait after each call, and the last 50 count. The card may lower its clocks while the profiler starts, and the calls before them give it time to raise them again. The record keeps the median of every 100 calls, so a drift would show. The time of a call is the sum over its kernels, and its work is the median less that of the smallest call.
+
+CUPTI adds code to the blocks of a kernel to take these times, and NVIDIA states that this can add much time to a short kernel with many blocks ([CUPTI documentation](https://docs.nvidia.com/cupti/main/main.html), on the overhead of tracing). The CUDA kernels have a block for every eight rows, which makes 256 or 1,024 for the three layer shapes. The run therefore also times calls on 2,048 and on 8,192 rows with 128 columns, at batch 1 and 16. Such a call starts as many blocks as a call on a layer and gives them almost no work. Its time beyond that of the smallest call is an upper estimate of what CUPTI added. A trial before this section was written showed that the profiler reports every kernel on this card. It timed other shapes than this run, and no record of it was kept.
+
+The profiler starts after the last whole call has been timed, so it cannot make those calls slower.
+
+The [mark of a split miss](#the-mark-of-a-split-miss) keeps its rule, with the `C` of this run. The rule is applied twice, once with the `W` of the whole calls and once with the `W` of the kernels alone. A miss has a reason only if both give the same one. The marks are set again for all 46 misses, and the results page lists every mark that changes. The table of the marks uses the `W` of the kernels alone. The page also says where the `W` of the whole calls is more than 25 percent away from it, and which medians with weights from device memory are more than 25 percent away from those of December 24.
+
+### What the card is busy with
+
+The mark `w` does not name the work. For the CUDA kernels at batch 8 and 16 the bandwidth model names arithmetic as a possible limit, and the [counted reads](#reads-inside-a-multiprocessor) are another. The arithmetic for each activation is the same in both CUDA kernels, and so is the number of activations. If it is the limit, `int4 CUDA` and `int8 CUDA` need about the same `W` for the same shape and batch size. If the counted reads are the limit, `int4 CUDA` needs twice as much.
+
+The comparison uses batch 16, where a kernel makes the most activation loads for each load of weights, and the `W` of the kernels alone. Both kernels have the same number of blocks, so the time that CUPTI adds moves the ratio towards 1. A ratio between 1.5 and 2.5 on all three shapes speaks for the counted reads. One between 0.75 and 1.25 on all three speaks against them and for a cost that is the same for each activation. Arithmetic is such a cost, and so are activation loads that take equally long in both kernels. Any other outcome leaves the question open. The counted reads explain the amount of `W` under the same condition as above, when `W` divided by the count lies between 0.75 and 1.25. The results page gives the ratios of the whole calls as well.
+
+A part of the outcome is known. The timings of December 24 less the smallest call have ratios of 1.59, 1.74 and 1.51 at batch 16, in the order of the tables, but reading the weights may hide a part of the work there. The shortest samples of the record of the parts, with cached weights, have ratios of 1.45, 1.85 and 1.69. Agreement with the reads is therefore expected and is weak evidence. Only a kernel with another layout in memory, and a time predicted for it first, would test the count itself.
 
 ## Limits
 

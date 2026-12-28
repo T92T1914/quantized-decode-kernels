@@ -11,6 +11,7 @@ from conftest import load_script
 
 from quantized_decode_kernels import perplexity
 from quantized_decode_kernels.banks import COUNTED, read_seconds
+from quantized_decode_kernels.cost import SHAPES
 from quantized_decode_kernels.report import (
     CALL,
     CARD,
@@ -280,6 +281,27 @@ def test_the_results_page_says_why_the_triton_kernels_are_slow(split, section):
     assert f"For {len(triton) - len(apart)} of the {len(triton)} Triton cases" in section
     ratios = " and ".join(f"{p['from_cache'] / p['read']:.2f}" for p in apart)
     assert f"with ratios of {ratios}." in section
+
+
+def test_the_protocol_says_what_the_records_before_it_already_show(split):
+    record, _, first, _, _ = split
+    model = (ROOT / "docs" / "model.md").read_text(encoding="utf-8")
+
+    def ratios(work):
+        return [f"{work['int4 CUDA', *s, 16] / work['int8 CUDA', *s, 16]:.2f}" for s in SHAPES]
+
+    timed = {
+        (r["path"], r["rows"], r["cols"], r["batch"]): r["measured"] - r["smallest_call"]
+        for r in first
+    }
+    assert "ratios of {}, {} and {} at batch 16, in the order".format(*ratios(timed)) in model
+    least = {c["path"]: min(c["card_seconds"]) for c in record["smallest_calls"]}
+    shortest = {
+        (c["path"], c["rows"], c["cols"], c["batch"]): min(c["card_seconds"]) - least[c["path"]]
+        for c in record["card"]
+        if c["weights"] == "cache"
+    }
+    assert "with cached weights, have ratios of {}, {} and {}.".format(*ratios(shortest)) in model
 
 
 def test_the_results_page_describes_the_triton_timing_without_a_reason(split, section):

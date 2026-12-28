@@ -18,6 +18,7 @@ from quantized_decode_kernels.report import (
     kernel_table,
     kernel_timings,
     launch_table,
+    marks_of_both,
     step_savings,
     step_table,
     step_timings,
@@ -253,6 +254,23 @@ def test_the_work_of_a_call_leaves_out_that_of_the_smallest_call():
     assert part["reads_explain"]
 
 
+def test_the_work_can_be_read_from_whole_calls_or_from_the_kernels_alone():
+    recorded = parts_record(call=30, memory=17, cache=12)
+    recorded["calls"] = recorded.pop("card")
+    (smallest,) = recorded["smallest_calls"]
+    smallest["kernel_seconds"] = smallest.pop("card_seconds")
+    for entry in recorded["calls"]:
+        # The kernel takes 1 us more than the call shows beyond its smallest call of 30 us.
+        entry["finished_seconds"] = [s + 27 * US for s in entry["card_seconds"]]
+        entry["kernel_seconds"] = entry.pop("card_seconds")
+    whole = card_parts(recorded, "calls", "finished_seconds")[0]
+    alone = card_parts(recorded, "calls", "kernel_seconds")[0]
+    assert whole["from_cache"] == pytest.approx(11 * US)
+    assert whole["from_memory"] == pytest.approx(16 * US)
+    assert alone["from_cache"] == pytest.approx(12 * US)
+    assert whole["smallest_call"] == alone["smallest_call"] == 30 * US
+
+
 @pytest.mark.parametrize(
     "work, explained", [(7.4, False), (7.6, True), (12.4, True), (12.6, False)]
 )
@@ -287,6 +305,18 @@ def test_the_parts_of_a_call_explain_a_miss(microseconds, call, cache, reason):
     (row,) = explain_with_parts(rows, parts, CALIBRATION)
     assert row["reason"] == reason
     assert row["smallest_call"] == call * US and row["measured"] == rows[0]["measured"]
+
+
+def test_a_reason_needs_both_readings_of_the_work():
+    rows = kernel_timings(record(timing("slow", SHAPES[0], 1, 80)), CALIBRATION)
+    # 30 + 50 us explain the timing and 30 + 90 us do not.
+    long, short = (
+        explain_with_parts(rows, card_parts(parts_record(30, 300, work)), CALIBRATION)
+        for work in (90, 50)
+    )
+    assert marks_of_both(short, short) == short and short[0]["reason"] == CARD
+    assert marks_of_both(short, long)[0] == {**short[0], "reason": UNEXPLAINED}
+    assert marks_of_both(long, short)[0] == long[0] and long[0]["reason"] == UNEXPLAINED
 
 
 def test_a_smallest_call_that_never_settled_explains_nothing():
