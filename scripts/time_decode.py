@@ -39,8 +39,12 @@ def predictions_for(paths, calibration):
     return predicted
 
 
-def decoding(decoder, batch):
-    """A function that decodes one more token for every row of a batch, after a random prompt."""
+def decoding(decoder, batch, way=None):
+    """A function that decodes one more token for every row of a batch, after a random prompt.
+
+    `way` takes the place of the decoder after the prompt, with another way to launch a step.
+    """
+    way = way or decoder
     vocabulary, device = len(decoder.embedding), decoder.embedding.device
     g = torch.Generator().manual_seed(batch)
     prompt = torch.randint(vocabulary, (batch, PROMPT), generator=g).to(device)
@@ -49,7 +53,7 @@ def decoding(decoder, batch):
 
     def step():
         nonlocal token
-        token = decoder.next_token(token, cache)
+        token = way.next_token(token, cache)
         return token
 
     return step

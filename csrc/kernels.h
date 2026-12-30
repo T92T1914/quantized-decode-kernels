@@ -37,5 +37,7 @@ struct Int8Matrix {
 // rows and batch must be positive.
 cudaError_t launch_int4(const Int4Matrix& w, const Vectors& v, cudaStream_t stream);
 cudaError_t launch_int8(const Int8Matrix& w, const Vectors& v, cudaStream_t stream);
+// Launches a kernel that does nothing, one launch after the other.
+cudaError_t launch_empty(int launches, cudaStream_t stream);
 
 }  // namespace qdk

@@ -38,7 +38,7 @@ def main():
         ext_modules=[
             CUDAExtension(
                 "quantized_decode_kernels._cuda",
-                ["csrc/kernels.cu", "csrc/ops.cpp"],
+                ["csrc/kernels.cu", "csrc/empty.cu", "csrc/ops.cpp", "csrc/step.cpp"],
                 # A macro that starts with a letter needs no quotes on any command line.
                 define_macros=[("QDK_SOURCES_HASH", "h" + sources_hash())],
             )
