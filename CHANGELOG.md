@@ -6,6 +6,8 @@ A run of December 26, 2026 took the kernel calls apart ([results.md](docs/result
 
 A second run of that day timed the calls with weights that stay in the L2 cache ([results.md](docs/results.md), Calls with cached weights). It gives a reason for 10 of the other 12 timings, 9 of them work on the card that remains with cached weights. The tenth is the cost of a call, by a narrow margin. Two timings are still not explained.
 
+The model has a term for the arithmetic of the CUDA kernels ([model.md](docs/model.md), Arithmetic in the CUDA kernels). At the greatest rates of the card it takes between 15 and 51 percent of the work at batch 8 and 16. All 9 misses there stay misses with it.
+
 ## 0.1.0, December 25, 2026
 
 The first version. It holds the kernels, the decoder, the bandwidth model with its predictions, and the first measured times and perplexities. Every time and score comes from one NVIDIA RTX 4090 under Windows.
