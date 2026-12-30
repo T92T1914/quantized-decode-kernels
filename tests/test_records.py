@@ -12,7 +12,7 @@ from conftest import load_script
 
 from quantized_decode_kernels import perplexity
 from quantized_decode_kernels.banks import COUNTED, read_seconds
-from quantized_decode_kernels.cost import SHAPES
+from quantized_decode_kernels.cost import SHAPES, whole_step_bytes
 from quantized_decode_kernels.report import (
     CALL,
     CARD,
@@ -69,6 +69,9 @@ def test_the_document_holds_the_recorded_perplexities():
     page = (ROOT / "docs" / "perplexity.md").read_text(encoding="utf-8")
     assert perplexity.table(recorded) in page
     assert perplexity.comparison_table(recorded, earlier, compared) in page
+    scores = {s["path"]: s["perplexity"] for s in earlier["scores"] + compared["scores"]}
+    searched, plain = scores["int4 searched range"], scores["int4 CUDA"]
+    assert f"its perplexity is still higher, {searched:.3f} against {plain:.3f}." in page
     # Both rules stand beside one score in 16 bits, so the two runs have to agree on it.
     other = [{**s, "perplexity": 9.0} for s in earlier["scores"]]
     with pytest.raises(ValueError, match="differ in 16 bits"):
@@ -141,6 +144,21 @@ def test_the_results_page_holds_the_recorded_decode_steps():
     counts = f"{reasons[None]} lie within 25 percent of the prediction, {reasons[LAUNCHES]} are"
     counts += f" misses explained by launches and {reasons[UNEXPLAINED]} are misses that are not"
     assert f"Of the {len(savings)} savings, {counts} explained." in page
+
+
+def test_the_decoder_page_and_the_readme_hold_the_step_they_describe():
+    record = json.loads((RESULTS / "decode-20261224.json").read_text(encoding="utf-8"))
+    (step,) = [t for t in record["timings"] if (t["path"], t["batch"]) == ("int4 CUDA", 1)]
+    whole, launched = (1e3 * statistics.median(step[k]) for k in ("seconds", "launched_seconds"))
+    page = (ROOT / "docs" / "decoder.md").read_text(encoding="utf-8")
+    assert (
+        f"On December 24, 2026 a step of `int4 CUDA` at batch 1 took {whole:.2f} ms, against a "
+        f"predicted {1e3 * step['predicted_seconds']:.2f}. Python needed {launched:.2f} ms to "
+        "launch its work"
+    ) in page
+    bits = {"bf16": 16, "int8": 8, "int4": 4}
+    read = [f"{whole_step_bytes(fmt, 1) / 1e9:.2f} GB in {n} bits" for fmt, n in bits.items()]
+    assert "{}, {} and {}".format(*read) in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def load(name):
