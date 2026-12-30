@@ -532,9 +532,11 @@ def test_the_results_page_marks_every_miss_by_the_calls_with_cached_weights(cach
     assert f"[{reasons[UNEXPLAINED]} of {len(rows)} kernel timings and 6 of 30 decode" in readme
     late = [r for r in rows if r["path"].endswith("CUDA") and r["batch"] >= 8 and r["reason"]]
     assert (
-        f"Of the {len(late)} misses of the CUDA kernels at batch 8 and 16, "
-        f"{sum(r['reason'] == CARD for r in late)} are work on the card that remains"
+        f"The CUDA kernels took over 25 percent longer than predicted in {len(late)} calls at "
+        f"batch 8 and 16. In {sum(r['reason'] == CARD for r in late)} of them the reason is work "
+        "on the card that remains with cached weights."
     ) in readme
+    assert all(r["measured"] > 1.25 * r["predicted"] for r in late)
 
 
 def test_the_results_page_says_that_the_new_mark_for_a_call_is_narrow(cached, cached_section):
@@ -564,8 +566,21 @@ def test_the_results_page_describes_the_two_misses_left(cached, cached_section):
     cuda, triton = ("int4 CUDA", 2048, 2048, 16), ("int8 Triton", 2048, 2048, 1)
     assert left.keys() == {cuda, triton}
     assert (
-        f"has a ratio of {fit(left[cuda]):.3f} with the kernels alone, just outside the limit of "
+        "`int4 CUDA` on 2048 by 2048 at batch 16 has a ratio of "
+        f"{fit(left[cuda]):.3f} with the kernels alone, just outside the limit of "
         f"0.75, and {fit(cached.by_whole[cuda]):.2f} with the whole calls."
+    ) in cached_section
+    (call,) = [c for c in cached.record["calls"] if (*case_of(c), c["weights"]) == (*cuda, "cache")]
+    *early, last = (1e6 * w for w in call["kernel_window_medians"])
+    assert len(early) == 9 and {f"{w:.1f}" for w in early} == {"23.5"}
+    (least,) = [c for c in cached.record["smallest_calls"] if c["path"] == cuda[0]]
+    work = early[0] / 1e6 - statistics.median(least["kernel_seconds"])
+    ratio = left[cuda]["measured"] / (left[cuda]["smallest_call"] + work)
+    assert not is_miss(ratio, 1)
+    assert (
+        f"The kernel took {early[0]:.1f} microseconds in the first 900 profiled calls and "
+        f"{last:.1f} in the last 100, which hold the samples that count. With {early[0]:.1f} the "
+        f"ratio would be {ratio:.2f} and the mark `w`."
     ) in cached_section
     assert (
         f"has {fit(left[triton]):.2f} with the kernels alone and "
@@ -607,8 +622,8 @@ def test_the_results_page_says_where_the_two_measures_of_the_work_differ(cached,
     assert shorter == [("int8 CUDA", 2048, 2048, 1)]
     assert (
         f"The kernels alone gave the longer work in {len(apart) - 1} of them, all but `int8 CUDA` "
-        "on 2048 by 2048 at batch 1. A lower clock under the profiler would fit the other "
-        f"{len(square) - 1} on 2048 by 2048."
+        "on 2048 by 2048 at batch 1. A lower clock under the profiler would lengthen the work in "
+        f"the other {len(square) - 1} on 2048 by 2048, but"
     ) in cached_section
     names = {("int4 CUDA", 2048, 8192, 1), ("int4 torch", 2048, 8192, 1)}
     names |= {("int4 torch", 8192, 2048, b) for b in (1, 2)}
@@ -627,8 +642,24 @@ def test_the_results_page_says_where_the_two_measures_of_the_work_differ(cached,
         f"After those profiled calls the card showed {min(slow):,} to {max(slow):,} MHz, and after "
         f"the whole calls on the same shape {min(usual):,} to {max(usual):,}."
     ) in cached_section
+    paths = {case[0] for case in square}
+    slower = [
+        clocks["whole calls", path, 2048, 2048] / clocks["kernels", path, 2048, 2048]
+        for path in paths
+    ]
+    longer = [
+        cached.alone[case]["from_cache"] / cached.whole[case]["from_cache"]
+        for case in square
+        if case not in shorter
+    ]
+    assert (
+        f"For one path that is a factor of {min(slower):.2f} to {max(slower):.2f}, while the work "
+        f"differs by a factor of {min(longer):.2f} to {max(longer):.2f}."
+    ) in cached_section
     assert {clocks["kernels", *case[:3]] for case in names} == {2865}
-    assert "where the card showed 2,865 MHz after the profiled calls." in cached_section
+    assert (
+        "For the four on the larger shapes the card showed 2,865 MHz after the profiled calls."
+    ) in cached_section
 
 
 def test_the_results_page_says_what_the_card_is_busy_with(cached, cached_section):
@@ -660,15 +691,23 @@ def test_the_results_page_says_what_the_card_is_busy_with(cached, cached_section
         return f"{min(ratios):.2f} to {max(ratios):.2f}"
 
     square, *larger = SHAPES
+    near = alone["int4 CUDA", 8192, 2048, 2]
+    near = near["from_cache"] / near["read"]
     assert (
-        f"The counted reads explain the amount of the work in {len(fits)} of the {len(cuda)} CUDA "
-        "cases. These are `int4 CUDA` on the two larger shapes from batch 4 on, with "
-        f"{over(alone, 'int4 CUDA', larger, (4, 8, 16))} times the count. On 2048 by 2048 its work "
+        "With the kernels alone the counted reads explain the amount of the work in "
+        f"{len(fits)} of the {len(cuda)} CUDA cases, and with the whole calls in "
+        f"{sum(p['reads_explain'] for p in whole.values() if p['path'].endswith('CUDA'))}. The "
+        f"{len(fits)} are `int4 CUDA` on the two larger shapes from batch 4 on, with "
+        f"{over(alone, 'int4 CUDA', larger, (4, 8, 16))} times the count. On 8192 by 2048 at batch "
+        f"2 it has {near:.4f}, just outside the limit. On 2048 by 2048 its work "
         f"takes {over(alone, 'int4 CUDA', [square])} times the count, and "
         f"{over(whole, 'int4 CUDA', [square])} times in the whole calls."
     ) in cached_section
-    least = over(alone, "int8 CUDA", SHAPES).split()[0]
-    assert f"at least {least} times the count in every case" in cached_section
+    least = [over(parts, "int8 CUDA", SHAPES).split()[0] for parts in (alone, whole)]
+    assert (
+        "takes at least {} times the count with the kernels alone and at least {} times in the "
+        "whole calls.".format(*least)
+    ) in cached_section
     triton = [
         sum(p["reads_explain"] for p in parts.values() if p["path"].endswith("Triton"))
         for parts in (alone, whole)
@@ -714,4 +753,13 @@ def test_the_results_page_says_what_calls_on_128_columns_take(cached, cached_sec
         for path, rows, batch in calls
         if path in paths
     )
-    assert f"at most {added:.1f} microseconds longer in the profiler" in cached_section
+    layers = {True: [], False: []}
+    for case, p in cached.alone.items():
+        if case[0] in paths:
+            longer = 1e6 * (p["from_cache"] - cached.whole[case]["from_cache"])
+            layers[case[1] == case[2]].append(longer)
+    assert (
+        f"came out at most {added:.1f} microseconds longer than in the whole calls. For a layer it "
+        f"was at most {max(layers[False]):.1f} on the two larger shapes and "
+        f"{max(layers[True]):.1f} on 2048 by 2048."
+    ) in cached_section
