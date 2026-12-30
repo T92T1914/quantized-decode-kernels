@@ -5,6 +5,7 @@ import math
 import statistics
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import load_script
@@ -21,9 +22,11 @@ from quantized_decode_kernels.report import (
     card_table,
     explain_with_parts,
     fit_table,
+    is_miss,
     kernel_table,
     kernel_timings,
     launch_table,
+    marks_of_both,
     split_table,
     step_savings,
     step_table,
@@ -228,8 +231,6 @@ def test_the_results_page_marks_every_miss_by_its_parts(split, section):
     assert f"the mark `c` if its smallest call took {longer:.0f} percent longer." in section
     page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
     assert f"A later run gives a reason for {found} of the 38 and for these four." in page
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert f"[{reasons[UNEXPLAINED]} of {len(rows)} kernel timings and 6 of 30 decode" in readme
 
 
 def test_the_results_page_says_why_the_triton_kernels_are_slow(split, section):
@@ -431,3 +432,286 @@ def test_the_results_page_says_how_well_the_parts_add_up(split, section):
     assert (
         f"On the other three paths it is {min(left):.0f} to {max(left):.0f} percent too small."
     ) in section
+
+
+@pytest.fixture
+def cached(split):
+    """The record of the calls with cached weights and the marks that its two measures give."""
+    record = load("cached-20261226.json")
+    _, _, first, before, calibration = split
+    assert load(record["calibration"]) == calibration
+    whole = card_parts(record, "calls", "finished_seconds")
+    alone = card_parts(record, "calls", "kernel_seconds")
+    by_whole, by_alone = (explain_with_parts(first, p, calibration) for p in (whole, alone))
+    return SimpleNamespace(
+        record=record,
+        first=first,
+        before=before,
+        whole={case_of(p): p for p in whole},
+        alone={case_of(p): p for p in alone},
+        by_whole={case_of(r): r for r in by_whole},
+        rows=marks_of_both(by_alone, by_whole),
+    )
+
+
+@pytest.fixture
+def cached_section():
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    return page.split("## Calls with cached weights\n")[1].split("\n## ")[0]
+
+
+def case_of(row):
+    return tuple(row[key] for key in ("path", "rows", "cols", "batch"))
+
+
+def fit(row):
+    return row["measured"] / row["from_parts"]
+
+
+def test_the_record_of_cached_calls_holds_every_case_of_the_protocol(cached, monkeypatch):
+    script = load_script("time_cached", monkeypatch)
+    record = cached.record
+    cases = {(*case_of(r), weights) for r in cached.first for weights in ("cache", "device memory")}
+    assert {(*case_of(c), c["weights"]) for c in record["calls"]} == cases
+    assert len(record["calls"]) == len(cases) == 180 and len(record["narrow_calls"]) == 24
+    for c in record["calls"] + record["narrow_calls"] + record["smallest_calls"]:
+        assert len(c["finished_seconds"]) == 200 and len(c["kernels"]) == 1
+        assert len(c["kernel_seconds"]) == script.SAMPLES
+    for c in record["calls"]:
+        counted = read_seconds(*case_of(c)) if c["path"] in COUNTED else None
+        assert c.get("read_seconds") == counted
+    assert all(c["settled"] for c in record["smallest_calls"])
+
+
+def test_the_results_page_marks_every_miss_by_the_calls_with_cached_weights(cached, cached_section):
+    rows, section = cached.rows, cached_section
+    assert fit_table(rows) in section
+    before = cached.record["gpu_query_before"].splitlines()[-1].split(", ")
+    assert (
+        f"The card was at {before[3].split()[0]} percent load before the run, at a clock of "
+        f"{before[5]}, and {int(before[4].split()[0]):,} MiB of its memory were in use."
+    ) in section
+    reasons = Counter(r["reason"] for r in rows)
+    assert (
+        f"Of the {len(rows) - reasons[None]} misses, {reasons[CARD]} are explained by work on the "
+        f"card, {reasons[CALL]} by the cost of a call and {reasons[UNEXPLAINED]} are not explained."
+    ) in section
+    pairs = list(zip(cached.before, rows, strict=True))
+    changed = {case_of(b): b["reason"] for a, b in pairs if a["reason"] != b["reason"]}
+    assert all(a["reason"] == UNEXPLAINED for a, b in pairs if a["reason"] != b["reason"])
+    larger = list(SHAPES)[1:]
+    work = {("int4 CUDA", *shape, 8) for shape in SHAPES}
+    work |= {(p, *s, 16) for p in ("int4 CUDA", "int4 torch", "int8 CUDA") for s in larger}
+    assert changed == {**dict.fromkeys(work, CARD), ("int8 CUDA", 2048, 2048, 16): CALL}
+    assert (
+        f"The marks of {len(changed)} misses changed, all from `n`. Nine of them have the mark `w` "
+        "now. These are `int4 CUDA` at batch 8 on all three shapes, and `int4 CUDA`, `int4 torch` "
+        "and `int8 CUDA` at batch 16 on the two larger shapes. The tenth is `int8 CUDA` on 2048 by "
+        "2048 at batch 16, with the mark `c`."
+    ) in section
+    assert len(work) == 9
+    medians = {
+        (*case_of(c), c["weights"]): statistics.median(c["finished_seconds"])
+        for c in cached.record["calls"]
+    }
+    open_before = [
+        case_of(r)
+        for r in cached.before
+        if r["reason"] == UNEXPLAINED and not r["path"].endswith("Triton")
+    ]
+    ratios = [medians[*case, "device memory"] / medians[*case, "cache"] for case in open_before]
+    assert (
+        f"The {len(open_before)} calls of `int4 CUDA`, `int8 CUDA` and `int4 torch` without a "
+        f"reason took {min(ratios):.2f} to {max(ratios):.2f} times as long with weights in device "
+        "memory as with cached weights."
+    ) in section
+    page = (ROOT / "docs" / "results.md").read_text(encoding="utf-8")
+    assert f"A run after that gives one for {len(changed)} of the other 12" in page
+    assert f"The calls with cached weights below give a reason for {len(changed)} of them." in page
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"[{reasons[UNEXPLAINED]} of {len(rows)} kernel timings and 6 of 30 decode" in readme
+    late = [r for r in rows if r["path"].endswith("CUDA") and r["batch"] >= 8 and r["reason"]]
+    assert (
+        f"Of the {len(late)} misses of the CUDA kernels at batch 8 and 16, "
+        f"{sum(r['reason'] == CARD for r in late)} are work on the card that remains"
+    ) in readme
+
+
+def test_the_results_page_says_that_the_new_mark_for_a_call_is_narrow(cached, cached_section):
+    case = ("int8 CUDA", 2048, 2048, 16)
+    (row,) = [r for r in cached.rows if case_of(r) == case]
+    (earlier,) = [r for r in cached.before if case_of(r) == case]
+    cost, cost_before = row["smallest_call"], earlier["smallest_call"]
+    calibration = load(cached.record["calibration"])
+    ratio = row["measured"] / (cost + row["predicted"] - calibration["launch_floor_seconds"])
+    for parts in (cached.whole, cached.alone):
+        for smallest, mark in ((cost, CALL), (cost_before, CARD)):
+            part = {**parts[case], "smallest_call": smallest}
+            (again,) = explain_with_parts([row], [part], calibration)
+            assert again["reason"] == mark
+    assert (
+        f"The timing is {ratio:.3f} times the cost of a call and the reading of the bytes "
+        f"together, just inside the limit of 1.25. The smallest call took {1e6 * cost:.1f} "
+    ) in cached_section
+    assert (
+        "microseconds here and {0:.1f} in the run before, and with {0:.1f} the mark would be "
+        "`w`.".format(1e6 * cost_before)
+    ) in cached_section
+
+
+def test_the_results_page_describes_the_two_misses_left(cached, cached_section):
+    left = {case_of(r): r for r in cached.rows if r["reason"] == UNEXPLAINED}
+    cuda, triton = ("int4 CUDA", 2048, 2048, 16), ("int8 Triton", 2048, 2048, 1)
+    assert left.keys() == {cuda, triton}
+    assert (
+        f"has a ratio of {fit(left[cuda]):.3f} with the kernels alone, just outside the limit of "
+        f"0.75, and {fit(cached.by_whole[cuda]):.2f} with the whole calls."
+    ) in cached_section
+    assert (
+        f"has {fit(left[triton]):.2f} with the kernels alone and "
+        f"{fit(cached.by_whole[triton]):.2f} with the whole calls."
+    ) in cached_section
+    again = {case_of(c): c for c in cached.record["calls"] if c["weights"] == "device memory"}
+    median = {case: 1e6 * statistics.median(c["finished_seconds"]) for case, c in again.items()}
+    then = {case_of(r): 1e6 * r["measured"] for r in cached.first}
+    assert (
+        f"took {then[triton]:.1f} microseconds on December 24 and {median[triton]:.1f} in this run"
+    ) in cached_section
+    # Which medians from device memory did not repeat.
+    ((far, now),) = [(c, m) for c, m in median.items() if is_miss(m, then[c])]
+    assert far == ("int4 CUDA", 8192, 2048, 1)
+    assert f"took {now:.1f} microseconds here and {then[far]:.1f} then" in cached_section
+    samples = again[far]["finished_seconds"]
+    quarters = [1e6 * statistics.median(samples[i : i + 50]) for i in range(0, 200, 50)]
+    assert (
+        f"the medians of its four quarters lie between {min(quarters):.1f} and {max(quarters):.1f}."
+    ) in cached_section
+
+
+def test_the_results_page_says_where_the_two_measures_of_the_work_differ(cached, cached_section):
+    apart = [
+        case
+        for case, p in cached.whole.items()
+        if is_miss(p["from_cache"], cached.alone[case]["from_cache"])
+    ]
+    square = [case for case in apart if case[1:3] == (2048, 2048)]
+    assert (
+        f"In {len(apart)} of the {len(cached.whole)} cases the work from the whole calls lies more "
+        "than 25 percent away from that of the kernels alone. These are all "
+        f"{len(square)} calls on 2048 by 2048 of the four paths without Triton, `int4 torch` on "
+        "8192 by 2048 at batch 1 and 2, and `int4 CUDA` and `int4 torch` on 2048 by 8192 at batch "
+        "1."
+    ) in cached_section
+    assert not any(case[0].endswith("Triton") for case in apart)
+    shorter = [c for c in apart if cached.alone[c]["from_cache"] < cached.whole[c]["from_cache"]]
+    assert shorter == [("int8 CUDA", 2048, 2048, 1)]
+    assert (
+        f"The kernels alone gave the longer work in {len(apart) - 1} of them, all but `int8 CUDA` "
+        "on 2048 by 2048 at batch 1. A lower clock under the profiler would fit the other "
+        f"{len(square) - 1} on 2048 by 2048."
+    ) in cached_section
+    names = {("int4 CUDA", 2048, 8192, 1), ("int4 torch", 2048, 8192, 1)}
+    names |= {("int4 torch", 8192, 2048, b) for b in (1, 2)}
+    assert set(apart) - set(square) == names
+    clocks = {}
+    for s in cached.record["gpu_query_after_shape"]:
+        if not s["path"].endswith("Triton"):
+            clock = int(s["gpu_query"].splitlines()[-1].split(", ")[5].split()[0])
+            clocks[s["timed"], s["path"], s["rows"], s["cols"]] = clock
+    slow, usual = (
+        [clock for case, clock in clocks.items() if (case[0], *case[2:]) == (timed, 2048, 2048)]
+        for timed in ("kernels", "whole calls")
+    )
+    assert len(slow) == len(usual) == 4
+    assert (
+        f"After those profiled calls the card showed {min(slow):,} to {max(slow):,} MHz, and after "
+        f"the whole calls on the same shape {min(usual):,} to {max(usual):,}."
+    ) in cached_section
+    assert {clocks["kernels", *case[:3]] for case in names} == {2865}
+    assert "where the card showed 2,865 MHz after the profiled calls." in cached_section
+
+
+def test_the_results_page_says_what_the_card_is_busy_with(cached, cached_section):
+    alone, whole = cached.alone, cached.whole
+    assert card_table(list(alone.values())) in cached_section
+
+    def ratios(parts):
+        work = {key: p["from_cache"] for key, p in parts.items()}
+        return [work["int4 CUDA", *s, 16] / work["int8 CUDA", *s, 16] for s in SHAPES]
+
+    # The rule of docs/model.md for the counted reads, on all three shapes.
+    assert all(1.5 < ratio < 2.5 for ratio in ratios(alone))
+    assert (
+        "At batch 16 the work of `int4 CUDA` takes {:.2f}, {:.2f} and {:.2f} times as long as that "
+        "of `int8 CUDA`".format(*ratios(alone))
+    ) in cached_section
+    assert "{:.2f}, {:.2f} and {:.2f} times in the whole calls.".format(
+        *ratios(whole)
+    ) in cached_section
+    cuda = [p for p in alone.values() if p["path"].endswith("CUDA")]
+    fits = [p for p in cuda if p["reads_explain"]]
+    assert {case_of(p) for p in fits} == {
+        ("int4 CUDA", *s, b) for s in list(SHAPES)[1:] for b in (4, 8, 16)
+    }
+
+    def over(parts, path, shapes, batches=(1, 2, 4, 8, 16)):
+        chosen = [parts[path, *s, b] for s in shapes for b in batches]
+        ratios = [p["from_cache"] / p["read"] for p in chosen]
+        return f"{min(ratios):.2f} to {max(ratios):.2f}"
+
+    square, *larger = SHAPES
+    assert (
+        f"The counted reads explain the amount of the work in {len(fits)} of the {len(cuda)} CUDA "
+        "cases. These are `int4 CUDA` on the two larger shapes from batch 4 on, with "
+        f"{over(alone, 'int4 CUDA', larger, (4, 8, 16))} times the count. On 2048 by 2048 its work "
+        f"takes {over(alone, 'int4 CUDA', [square])} times the count, and "
+        f"{over(whole, 'int4 CUDA', [square])} times in the whole calls."
+    ) in cached_section
+    least = over(alone, "int8 CUDA", SHAPES).split()[0]
+    assert f"at least {least} times the count in every case" in cached_section
+    triton = [
+        sum(p["reads_explain"] for p in parts.values() if p["path"].endswith("Triton"))
+        for parts in (alone, whole)
+    ]
+    assert (
+        "within 25 percent of the count in all {} cases, and in {} of them in the whole "
+        "calls.".format(*triton)
+    ) in cached_section
+    assert triton[0] == 2 * len(SHAPES) * 5
+
+
+def test_the_results_page_says_what_calls_on_128_columns_take(cached, cached_section):
+    calls = {(c["path"], c["rows"], c["batch"]): c for c in cached.record["narrow_calls"]}
+    smallest = {c["path"]: c for c in cached.record["smallest_calls"]}
+
+    def beyond(path, kind, rows=8192, batch=16):
+        both = calls[path, rows, batch], smallest[path]
+        narrow, least = (1e6 * statistics.median(c[kind]) for c in both)
+        return narrow - least
+
+    paths = "int4 CUDA", "int8 CUDA"
+    rows = [beyond(path, "finished_seconds") for path in paths]
+    full = [1e6 * cached.whole[path, 8192, 2048, 16]["from_cache"] for path in paths]
+    assert (
+        "took {:.1f} microseconds longer than the smallest call with `int4 CUDA` and {:.1f} with "
+        "`int8 CUDA`, as whole calls without the profiler.".format(*rows)
+    ) in cached_section
+    assert (
+        "its work took {:.1f} and {:.1f} microseconds in the whole calls.".format(*full)
+    ) in cached_section
+    count = [1e6 * cached.whole[path, 8192, 2048, 16]["read"] for path in paths]
+    sums = [a + b for a, b in zip(count, rows, strict=True)]
+    assert all(a > b for a, b in zip(sums, full, strict=True))
+    assert (
+        "add up to {:.1f} and {:.1f} microseconds, more than the work of the layer.".format(*sums)
+    ) in cached_section
+    # The upper estimate that docs/model.md defines for what the profiler adds.
+    assert "In the profiler the same two calls took {:.1f} and {:.1f} microseconds longer".format(
+        *(beyond(path, "kernel_seconds") for path in paths)
+    ) in cached_section
+    added = max(
+        beyond(path, "kernel_seconds", rows, batch) - beyond(path, "finished_seconds", rows, batch)
+        for path, rows, batch in calls
+        if path in paths
+    )
+    assert f"at most {added:.1f} microseconds longer in the profiler" in cached_section

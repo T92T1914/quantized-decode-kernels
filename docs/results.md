@@ -41,9 +41,9 @@ Each cell holds the median time of a call in microseconds and, in brackets, its 
 | `bf16 matmul` | 8192 by 2048 | 16.1 | 49.7 (1.00) | 51.3 (1.04) | 51.0 (1.03) | 50.6 (1.02) | 51.3 (1.03) |
 | `bf16 matmul` | 2048 by 8192 | 16.1 | 50.8 (1.03) | 60.8 (1.23) | 60.7 (1.23) | 61.0 (1.23) | 60.8 (1.22) |
 
-Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained. Four of the 8 belong to `int4 Triton` and rest on a smallest call that had not settled. A later run gives a reason for 26 of the 38 and for these four. It is described below under The parts of a call.
+Of the 90 timings, 44 lie within 25 percent of the prediction, 8 are misses explained by the cost of a call and 38 are misses that are not explained. Four of the 8 belong to `int4 Triton` and rest on a smallest call that had not settled. A later run gives a reason for 26 of the 38 and for these four. It is described below under The parts of a call. A run after that gives one for 10 of the other 12 and is described under Calls with cached weights.
 
-The CUDA kernels lie within 21 percent of the prediction up to batch 4, and `int8 CUDA` within 8 percent up to batch 8. `int4 CUDA` takes 1.5 to 1.8 times as long as predicted at batch 8 and 2.0 to 3.0 times at batch 16, and `int8 CUDA` takes 1.35 to 1.43 times as long at batch 16. The model leaves out arithmetic and [says](model.md#bytes-moved) that it may predict too short a time at large batches. No measurement here shows that arithmetic is the reason, so these misses count as not explained.
+The CUDA kernels lie within 21 percent of the prediction up to batch 4, and `int8 CUDA` within 8 percent up to batch 8. `int4 CUDA` takes 1.5 to 1.8 times as long as predicted at batch 8 and 2.0 to 3.0 times at batch 16, and `int8 CUDA` takes 1.35 to 1.43 times as long at batch 16. The model leaves out arithmetic and [says](model.md#bytes-moved) that it may predict too short a time at large batches. These timings do not show whether arithmetic is the reason, so the misses count as not explained in this table. The calls with cached weights below show that all but one of them are work on the card or the cost of a call.
 
 The 4 bit kernel of PyTorch, `int4 torch`, takes up to 6 percent less time than `int4 CUDA` at batch 1 and 12 to 46 percent less from batch 4 on. At 8192 by 2048 and batch 16 it takes 34.2 microseconds, against 62.6.
 
@@ -123,7 +123,7 @@ The work of the CUDA, `torch` and 16 bit paths cannot be read from this run. It 
 
 The smallest calls suffer most. On the CUDA, `torch` and 16 bit paths 56 of their 80 samples contain such a difference, and the median that is subtracted lies 19 to 27 microseconds above the shortest sample. On the Triton paths it is 14 of 40 samples and at most 3.0 microseconds. With the shortest sample of each case in place of the median the work of the Triton calls changes by at most 14 percent, and their marks stay the same.
 
-The 11 misses of `int4 CUDA`, `int8 CUDA` and `int4 torch` marked with `n` therefore have no reason yet. With the shortest samples 9 of them would be explained by work on the card. That choice was made after the samples had been read, so it gives no mark here.
+The 11 misses of `int4 CUDA`, `int8 CUDA` and `int4 torch` marked with `n` therefore have no reason in this record. With the shortest samples 9 of them would be explained by work on the card. That choice was made after the samples had been read, so it gives no mark here. The calls with cached weights below give a reason for 10 of them.
 
 The whole call on 2048 by 2048 at batch 1 checks the parts. All times are in microseconds, and the brackets hold the sum of the cost of a call and the work, divided by the whole call:
 
@@ -143,6 +143,74 @@ The whole call on 2048 by 2048 at batch 1 checks the parts. All times are in mic
 | `bf16 matmul` | cache | 12.8 | -24.2 | 19.5 | -7.9 (-0.40) |
 
 On the Triton paths the sum lies within 7 percent of the whole call. The sum of `int4 CUDA` does too, although its work cannot be read. On the other three paths it is 15 to 140 percent too small.
+
+## Calls with cached weights
+
+[`scripts/time_cached.py`](../scripts/time_cached.py) timed the calls again on December 26, 2026 by the protocol of [model.md](model.md#calls-with-cached-weights), with weights in device memory and with one copy of the weights that stays in the L2 cache. The 11 calls of `int4 CUDA`, `int8 CUDA` and `int4 torch` without a reason took 0.89 to 1.09 times as long with weights in device memory as with cached weights. The bandwidth of device memory therefore does not explain their misses.
+
+The record is [cached-20261226.json](../results/cached-20261226.json). The card was at 11 percent load before the run, at a clock of 420 MHz, and 3,620 MiB of its memory were in use. The record does not list the programs that held it. The smallest call of every path settled. The reasons in this section come from that run, which is later than the timings they explain.
+
+The run measures the work of a call in two ways. One is the whole call less the smallest call of the path. The other is the time that the profiler of PyTorch reports for the kernels alone, again less that of the smallest call. A miss has a reason only if both ways give the same one. The table divides each timing of December 24 by a sum. It adds the cost of a call to the longer of two other times, the work of the kernels alone with cached weights and the reading of the bytes. The marks are `w`, `c` and `n` as above.
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 0.95 | 0.92 | 0.86 | 0.82 w | 0.75 n |
+| `int4 CUDA` | 8192 by 2048 | 0.88 | 0.88 | 1.00 | 0.98 w | 0.99 w |
+| `int4 CUDA` | 2048 by 8192 | 0.87 | 0.90 | 0.93 | 0.99 w | 0.99 w |
+| `int4 Triton` | 2048 by 2048 | 0.94 w | 0.93 w | 0.94 w | 0.94 w | 0.95 w |
+| `int4 Triton` | 8192 by 2048 | 0.98 w | 1.01 w | 1.00 w | 1.00 w | 0.99 w |
+| `int4 Triton` | 2048 by 8192 | 0.99 w | 0.97 w | 0.97 w | 0.97 w | 0.98 w |
+| `int4 torch` | 2048 by 2048 | 0.86 | 0.86 | 0.86 | 0.82 | 0.84 c |
+| `int4 torch` | 8192 by 2048 | 0.88 | 0.87 | 0.87 | 0.89 | 1.00 w |
+| `int4 torch` | 2048 by 8192 | 0.88 | 0.91 | 0.94 | 0.90 | 0.93 w |
+| `int8 CUDA` | 2048 by 2048 | 0.91 | 0.90 | 0.89 | 0.83 | 0.84 c |
+| `int8 CUDA` | 8192 by 2048 | 0.89 | 0.89 | 0.90 | 0.96 | 1.01 w |
+| `int8 CUDA` | 2048 by 8192 | 0.92 | 0.90 | 0.89 | 0.97 | 1.07 w |
+| `int8 Triton` | 2048 by 2048 | 1.24 n | 0.97 w | 0.97 w | 0.99 w | 0.97 w |
+| `int8 Triton` | 8192 by 2048 | 1.01 w | 0.99 w | 0.99 w | 0.99 w | 0.99 w |
+| `int8 Triton` | 2048 by 8192 | 0.99 w | 0.98 w | 1.01 w | 0.99 w | 0.99 w |
+| `bf16 matmul` | 2048 by 2048 | 0.91 | 1.06 c | 1.04 c | 1.02 c | 0.99 c |
+| `bf16 matmul` | 8192 by 2048 | 0.89 | 0.92 | 0.91 | 0.90 | 0.91 |
+| `bf16 matmul` | 2048 by 8192 | 0.91 | 1.09 | 1.08 | 1.09 | 1.08 |
+
+Of the 46 misses, 38 are explained by work on the card, 6 by the cost of a call and 2 are not explained. The marks of 10 misses changed, all from `n`. Nine of them have the mark `w` now. These are `int4 CUDA` at batch 8 on all three shapes, and `int4 CUDA`, `int4 torch` and `int8 CUDA` at batch 16 on the two larger shapes. The tenth is `int8 CUDA` on 2048 by 2048 at batch 16, with the mark `c`. This mark is narrow. The timing is 1.244 times the cost of a call and the reading of the bytes together, just inside the limit of 1.25. The smallest call took 11.4 microseconds here and 11.3 in the run before, and with 11.3 the mark would be `w`.
+
+The two ways disagree on the two misses that are left. `int4 CUDA` on 2048 by 2048 at batch 16 has a ratio of 0.748 with the kernels alone, just outside the limit of 0.75, and 1.02 with the whole calls. `int8 Triton` on 2048 by 2048 at batch 1 has 1.24 with the kernels alone and 1.29 with the whole calls. That call took 139.6 microseconds on December 24 and 111.6 in this run.
+
+In 24 of the 90 cases the work from the whole calls lies more than 25 percent away from that of the kernels alone. These are all 20 calls on 2048 by 2048 of the four paths without Triton, `int4 torch` on 8192 by 2048 at batch 1 and 2, and `int4 CUDA` and `int4 torch` on 2048 by 8192 at batch 1. The kernels alone gave the longer work in 23 of them, all but `int8 CUDA` on 2048 by 2048 at batch 1. A lower clock under the profiler would fit the other 19 on 2048 by 2048. After those profiled calls the card showed 1,620 to 2,115 MHz, and after the whole calls on the same shape 2,505 to 2,865. It does not fit the four on the larger shapes, where the card showed 2,865 MHz after the profiled calls. The clock was read once after each shape, so the record does not show it during a call.
+
+One median with weights in device memory lies more than 25 percent away from that of December 24. `int4 CUDA` on 8192 by 2048 at batch 1 took 26.0 microseconds here and 19.5 then. Its 200 samples here are not steady, and the medians of its four quarters lie between 21.0 and 29.1.
+
+Microseconds of work of the kernels alone with cached weights, with its ratio to the time of the [counted reads](model.md#reads-inside-a-multiprocessor):
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 2.6 (3.63) | 3.3 (2.28) | 5.9 (2.07) | 11.5 (2.00) | 23.1 (2.02) |
+| `int4 CUDA` | 8192 by 2048 | 5.3 (1.85) | 7.2 (1.25) | 13.3 (1.17) | 25.7 (1.12) | 51.3 (1.12) |
+| `int4 CUDA` | 2048 by 8192 | 4.8 (1.68) | 7.6 (1.33) | 13.3 (1.16) | 24.4 (1.07) | 48.5 (1.06) |
+| `int4 Triton` | 2048 by 2048 | 50.8 (0.99) | 30.0 (0.87) | 36.7 (1.07) | 55.5 (1.08) | 53.7 (1.04) |
+| `int4 Triton` | 8192 by 2048 | 201.8 (0.98) | 122.2 (0.89) | 145.8 (1.06) | 219.0 (1.06) | 212.4 (1.03) |
+| `int4 Triton` | 2048 by 8192 | 207.1 (1.01) | 123.7 (0.90) | 150.1 (1.09) | 221.4 (1.08) | 214.2 (1.04) |
+| `int4 torch` | 2048 by 2048 | 3.4 | 3.4 | 3.5 | 6.1 | 9.0 |
+| `int4 torch` | 8192 by 2048 | 5.2 | 5.3 | 5.8 | 9.5 | 22.8 |
+| `int4 torch` | 2048 by 8192 | 6.0 | 7.6 | 9.5 | 13.4 | 37.4 |
+| `int8 CUDA` | 2048 by 2048 | 1.5 (4.30) | 2.4 (3.40) | 3.5 (2.42) | 7.6 (2.66) | 12.9 (2.26) |
+| `int8 CUDA` | 8192 by 2048 | 4.7 (3.29) | 5.3 (1.87) | 7.8 (1.37) | 14.7 (1.28) | 29.0 (1.27) |
+| `int8 CUDA` | 2048 by 8192 | 5.1 (3.56) | 6.9 (2.40) | 9.1 (1.59) | 16.6 (1.45) | 29.1 (1.27) |
+| `int8 Triton` | 2048 by 2048 | 48.0 (0.93) | 27.6 (0.80) | 34.2 (1.00) | 52.0 (1.01) | 50.2 (0.97) |
+| `int8 Triton` | 8192 by 2048 | 200.1 (0.97) | 119.4 (0.87) | 143.1 (1.04) | 215.3 (1.05) | 208.0 (1.01) |
+| `int8 Triton` | 2048 by 8192 | 202.3 (0.98) | 119.8 (0.87) | 146.0 (1.06) | 217.5 (1.06) | 209.2 (1.02) |
+| `bf16 matmul` | 2048 by 2048 | 5.8 | 9.0 | 9.5 | 10.7 | 11.6 |
+| `bf16 matmul` | 8192 by 2048 | 34.0 | 9.9 | 10.1 | 12.3 | 12.7 |
+| `bf16 matmul` | 2048 by 8192 | 32.5 | 28.6 | 28.7 | 29.1 | 30.4 |
+
+At batch 16 the work of `int4 CUDA` takes 1.79, 1.77 and 1.67 times as long as that of `int8 CUDA`, in the order of the table, and 1.58, 1.78 and 1.66 times in the whole calls. By the rule of [model.md](model.md#what-the-card-is-busy-with) a ratio between 1.5 and 2.5 on all three shapes speaks for the counted reads. If arithmetic were the limit, both kernels would need about the same time. The records before this run already had ratios of 1.45 to 1.85, so the agreement was expected and is weak evidence.
+
+The counted reads explain the amount of the work in 6 of the 30 CUDA cases. These are `int4 CUDA` on the two larger shapes from batch 4 on, with 1.06 to 1.17 times the count. On 2048 by 2048 its work takes 2.00 to 3.63 times the count, and 0.98 to 1.26 times in the whole calls. The count assumes 2,865 MHz, so a lower clock under the profiler would raise the first ratio. The work of `int8 CUDA` takes at least 1.27 times the count in every case. For the Triton kernels the work lies within 25 percent of the count in all 30 cases, and in 28 of them in the whole calls.
+
+Some of the work belongs to the rows and not to the columns, and the count leaves it out. A call on 8,192 rows and only 128 columns at batch 16 took 19.2 microseconds longer than the smallest call with `int4 CUDA` and 15.4 with `int8 CUDA`, as whole calls without the profiler. The layer of 8192 by 2048 has 16 times as many columns, and its work took 50.0 and 28.1 microseconds in the whole calls. The count and the time of the narrow call add up to 64.9 and 38.3 microseconds, more than the work of the layer. The two overlap, or the count is too high. At the end of each row both kernels add up the sums of 32 threads for every vector and write one result for each. Whether this is what takes the time was not measured.
+
+The run timed the narrow calls to bound what the profiler adds. In the profiler the same two calls took 22.4 and 18.0 microseconds longer than the smallest call, which is the upper estimate of model.md. A comparison added after the run is closer. The work of a narrow call of the CUDA kernels came out at most 3.2 microseconds longer in the profiler than in the whole calls.
 
 ## Time of one decode step
 
