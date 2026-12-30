@@ -45,7 +45,7 @@ The rise of 24.47 percent did not come from a fault in the quantizer. Another im
 
 The choice of the offset had a larger part. With the offset of HQQ the same bytes raise the perplexity by 17.59 percent in the quantizer of this project and by 17.65 percent in `torchao`. The rise of `int4 CUDA` is 28 percent smaller than that of `int4 min max`. This part of the loss belonged to the rule of minimum and maximum, because the storage is the same. How much of the rest another rule could remove is not known.
 
-The squared error of the weights does not predict the score. The searched range has no larger squared error than the rule of minimum and maximum in any group, and its perplexity is higher.
+The searched range has no larger squared error than the rule of minimum and maximum in any group, and its perplexity is still higher, 11.470 against 11.335.
 
 The model may also be more sensitive to rounding than others. Its authors trained it on about 11 trillion tokens and call it overtrained ([Ben Allal et al.](https://doi.org/10.48550/arxiv.2502.02737)). [Kumar et al.](https://doi.org/10.48550/arxiv.2411.04330) found that the loss from rounding after training grows with the amount of training data, in models trained on up to 26 billion tokens. [Catalan-Tatjer et al.](https://doi.org/10.48550/arxiv.2510.06213) traced it to the learning rate together with other training settings. Neither explanation was tested here.
 
