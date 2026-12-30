@@ -1,6 +1,6 @@
 # Bandwidth model
 
-This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The section on splitting a miss was added on December 25, 2026, after the first times had been read, and the one on calls with cached weights on December 26, after the record of that split had been read. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
+This page states how long each kernel is predicted to take. It was written before any kernel existed and before anything was timed. The sections on weights and the cache and on timing the kernels, and the limit on cached activations, were added on December 23, 2026, after the first kernels had been written and still before anything was timed. The section on timing a decode step, the two limits that concern it and the section on explaining a miss were added on December 24, 2026, also before the time of any kernel had been read. The section on splitting a miss was added on December 25, 2026, after the first times had been read, and the one on calls with cached weights on December 26, after the record of that split had been read. What was added after that carries its own date. The prediction for a decode step replaced an earlier one, which covered the seven replaced layers only and counted `F` once for each of 168 calls. The prediction for one call of one linear layer is
 
 ```
 seconds = F + bytes / B
@@ -168,6 +168,46 @@ The predicted time is the count divided by 128 multiprocessors and by 2,865 MHz,
 This rule was found by looking for a count that fits the times of December 24, so its agreement with them is no evidence. The new run times the same kernels in another way. Where the count already fits a time of December 24, as it does for most Triton cases, agreement with the new run is expected and is no independent test. The run is new evidence for the CUDA kernels at small batches, where reading the weights hid the other work. A kernel with another layout in memory and a time predicted for it would test the rule itself.
 
 The counted reads explain the work of a call when the work with cached weights, divided by the count, lies between 0.75 and 1.25.
+
+### Arithmetic in the CUDA kernels
+
+This part was added on December 30, 2026, after the record of the [calls with cached weights](#calls-with-cached-weights) had been read. In that record 7 of the 9 misses of the CUDA kernels at batch 8 and 16 are work on the card. The bandwidth model leaves the arithmetic out, and this part counts the time it takes at the greatest rates of the card.
+
+In one clock a multiprocessor of the RTX 4090 gives at most 128 results of a multiplication or a multiply add in float32. It gives at most 64 of a shift, of a bitwise operation or of a conversion from a 32 bit integer to float32 ([CUDA Best Practices Guide](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#throughput-of-native-arithmetic-instructions), the table of native arithmetic instructions, compute capability 8.9). The guide leaves two things open, and the count assumes an answer to both.
+
+1. The table has no rate for a conversion from a signed byte to float32, which the 8 bit kernel does in one instruction. The count takes the same 64. At a rate of 16 the arithmetic of `int8 CUDA` would take 1.31 times as long at batch 8 and 1.17 times at batch 16.
+2. It does not say whether shifts, bitwise operations and conversions share their units. The count assumes that they do. If each kind had its own, the arithmetic at batch 8 and 16 would take 45 to 49 percent of the time counted here.
+
+For a batch of `b` vectors [`kernels.cu`](../csrc/kernels.cu) does this with every weight.
+
+1. It rebuilds the weight once. In 4 bits this takes 1.75 shifts and masks on average, one conversion and one multiply add. In 8 bits it takes 0.75 shifts, one conversion and one multiplication.
+2. For each vector it takes the activation out of a word that holds two, with one shift or one mask, and does one multiply add.
+
+A weight therefore takes `b + 1` float operations, and `b + 2.75` integer operations in 4 bits or `b + 1.75` in 8 bits. The integer operations run at half the rate and need longer at every batch size. Their number, divided by 64, by 128 multiprocessors and by 2,865 MHz, is the time of the arithmetic. In microseconds:
+
+| Path | Rows by columns | Batch 1 | Batch 2 | Batch 4 | Batch 8 | Batch 16 |
+|---|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 0.7 | 0.8 | 1.2 | 1.9 | 3.4 |
+| `int4 CUDA` | 8192 by 2048 | 2.7 | 3.4 | 4.8 | 7.7 | 13.4 |
+| `int4 CUDA` | 2048 by 8192 | 2.7 | 3.4 | 4.8 | 7.7 | 13.4 |
+| `int8 CUDA` | 2048 by 2048 | 0.5 | 0.7 | 1.0 | 1.7 | 3.2 |
+| `int8 CUDA` | 8192 by 2048 | 2.0 | 2.7 | 4.1 | 7.0 | 12.7 |
+| `int8 CUDA` | 2048 by 8192 | 2.0 | 2.7 | 4.1 | 7.0 | 12.7 |
+
+The loops that nvcc 13.0.88 compiles for batch 16 hold exactly as many. For 32 weights in 4 bits `nvdisasm` shows 544 float and 600 integer operations, and for 16 weights in 8 bits 272 and 284. The count leaves out the loads, the addresses, a few byte permutations, the control of the loop and the work at the end of a row. At 64 in a clock, the addresses and the permutations in the loop would add 12 percent to the integer operations in 4 bits and 14 percent in 8 bits.
+
+With this term a call takes `F` and then the longer of `bytes / B` and the arithmetic. The columns with reads take the longest of three times, the third being that of the [counted reads](#reads-inside-a-multiprocessor). The predictions for a new timing at batch 8 and 16, in microseconds:
+
+| Path | Rows by columns | Batch 8 | Batch 8 with reads | Batch 16 | Batch 16 with reads |
+|---|---|---|---|---|---|
+| `int4 CUDA` | 2048 by 2048 | 12.8 | 15.8 | 13.5 | 21.5 |
+| `int4 CUDA` | 8192 by 2048 | 20.8 | 33.0 | 23.5 | 55.8 |
+| `int4 CUDA` | 2048 by 8192 | 20.8 | 33.0 | 23.5 | 55.8 |
+| `int8 CUDA` | 2048 by 2048 | 15.1 | 15.1 | 15.2 | 15.8 |
+| `int8 CUDA` | 8192 by 2048 | 30.0 | 30.0 | 30.2 | 33.0 |
+| `int8 CUDA` | 2048 by 8192 | 30.0 | 30.0 | 30.2 | 33.0 |
+
+The arithmetic changes the prediction of the bandwidth model for `int4 CUDA` at batch 16 only. Held against the timings of December 24, all 9 misses stay misses with it. With the reads 2 of the 9 are left, both of `int8 CUDA` at batch 16. The run of December 26 timed the same calls again with the weights in device memory. The same 9 are misses there, and with the reads 5 are left, the three of `int8 CUDA` at batch 16 and `int4 CUDA` on 2048 by 2048 at batch 8 and 16. Both runs were known when this table was made, so neither count is evidence for the reads. [`arithmetic.py`](../src/quantized_decode_kernels/arithmetic.py) computes both tables.
 
 ### The mark of a split miss
 

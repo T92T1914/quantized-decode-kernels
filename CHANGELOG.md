@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-A run of December 26, 2026 took the kernel calls apart ([results.md](docs/results.md), The parts of a call). It gives a reason for 26 of the 38 kernel timings that 0.1.0 left without one and for the 4 whose reason rested on an unsettled call. A call of a Triton kernel spends about 60 microseconds on its launch and 22 to 219 on work on the card, and the bandwidth of device memory does not limit it. Why the launch and the work take that long is not settled. The other 12 timings are still not explained. The run could not measure the work of the CUDA, `torch` and 16 bit calls on the card, because many of its samples contain extra time of unknown cause.
+A run of December 26, 2026 took the kernel calls apart ([results.md](docs/results.md), The parts of a call). It gives a reason for 26 of the 38 kernel timings that 0.1.0 left without one and for the 4 whose reason rested on an unsettled call. A call of a Triton kernel spends about 60 microseconds on its launch and 22 to 219 on work on the card, and the bandwidth of device memory does not limit it. Why the launch and the work take that long is not settled. The run could not measure the work of the CUDA, `torch` and 16 bit calls on the card, because many of its samples contain extra time of unknown cause.
+
+A second run of that day timed the calls with weights that stay in the L2 cache ([results.md](docs/results.md), Calls with cached weights). It gives a reason for 10 of the other 12 timings, 9 of them work on the card that remains with cached weights. The tenth is the cost of a call, by a narrow margin. Two timings are still not explained.
+
+The model has a term for the arithmetic of the CUDA kernels ([model.md](docs/model.md), Arithmetic in the CUDA kernels). At the greatest rates of the card it takes between 15 and 51 percent of the work at batch 8 and 16. All 9 misses there stay misses with it.
 
 ## 0.1.0, December 25, 2026
 
