@@ -4,6 +4,7 @@
 // kernels that torch.compile runs on tensors without data.
 
 #include "kernels.h"
+#include "ops.h"
 
 #include <ATen/core/Tensor.h>
 #include <ATen/ops/empty.h>
@@ -88,6 +89,10 @@ int as_int(int64_t size) {
   return c10::checked_convert<int>(size, "int");
 }
 
+}  // namespace
+
+namespace qdk {
+
 Tensor int4_linear_cuda(
     const Tensor& x, const Tensor& packed, const Tensor& scale, const Tensor& offset) {
   Tensor y = checked_int4_result(x, packed, scale, offset);
@@ -131,7 +136,7 @@ Tensor int8_linear_cuda(const Tensor& x, const Tensor& values, const Tensor& sca
   return y;
 }
 
-}  // namespace
+}  // namespace qdk
 
 TORCH_LIBRARY(quantized_decode_kernels, m) {
   m.def(
@@ -146,8 +151,8 @@ TORCH_LIBRARY(quantized_decode_kernels, m) {
 }
 
 TORCH_LIBRARY_IMPL(quantized_decode_kernels, CUDA, m) {
-  m.impl("int4_linear_cuda", int4_linear_cuda);
-  m.impl("int8_linear_cuda", int8_linear_cuda);
+  m.impl("int4_linear_cuda", qdk::int4_linear_cuda);
+  m.impl("int8_linear_cuda", qdk::int8_linear_cuda);
 }
 
 TORCH_LIBRARY_IMPL(quantized_decode_kernels, Meta, m) {

@@ -12,6 +12,8 @@ One decode step with 24 layers takes 580 launches in this decoder, for every pat
 
 `transformers` remains the reference for the scores. With the chosen checkpoint converted to float32, both gave identical scores for a sentence of 14 tokens on a CPU on December 24, 2026. This check is not part of the tests.
 
+[`csrc/step.cpp`](../csrc/step.cpp) launches the same step from C++ in one call, for the four paths without Triton. It takes the tensors of the decoder and of the cache as arguments and returns the next token. All launches happen inside that call, so the step runs no Python code between them. The prompt still goes through the Python decoder. [model.md](model.md#a-step-launched-from-c) says how its launches are timed and how the step is predicted.
+
 ## One step
 
 A decode step takes one token for each row of the batch. In each layer it
@@ -36,6 +38,8 @@ The tests in [`tests/test_decoder.py`](../tests/test_decoder.py) use a random mo
 4. A setting in `config.json` that the decoder does not implement raises an error, and so does a text that is longer than the cache or the model allows.
 
 The tests in [`tests/test_decoder_paths.py`](../tests/test_decoder_paths.py) need the card. They decode with every path and compare its scores with those of a decoder that computes the float32 product of [tolerance.md](tolerance.md) on the same quantized weights. The two differ by less than 1 percent of the length of the score vector. The 8 bit weights alone move the scores by more than that and the 4 bit weights by much more, so a path that read other weights than its own would fail.
+
+The tests in [`tests/test_cpp_step.py`](../tests/test_cpp_step.py) need the card too. On a random model with three layers, 20 steps launched from C++ give the same tokens and the same cache as the Python decoder, to the bit, for each of the four paths at batch 1, 3 and 16. On one with 24 layers both ways launch the same 580 kernels in the same order at every batch size of [model.md](model.md), and neither waits for the card before the step ends.
 
 ## Limits
 
